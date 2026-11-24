@@ -1,4 +1,5 @@
 import "server-only";
+import { connection } from "next/server";
 import { cache } from "react";
 import { getCurrentUser } from "@/lib/auth/current-user";
 import { isYearMonth, shiftYearMonth, yearMonthOf, type YearMonth } from "@/lib/format";
@@ -32,7 +33,9 @@ export const resolveDashboardMonth = cache(async (requested: string | string[] |
     .limit(1)
     .maybeSingle();
   const latest = data?.month?.slice(0, 7);
-  return isYearMonth(latest) ? latest : yearMonthOf(new Date());
+  if (isYearMonth(latest)) return latest;
+  await connection();
+  return yearMonthOf(new Date());
 });
 
 export type DashboardData = {

@@ -95,7 +95,9 @@ const completeInput = z.object({
   uploaded: z.boolean(),
 });
 
-export type CompleteResult = { ok: true; status: UploadStatus } | { ok: false; error: string };
+export type CompleteResult =
+  | { ok: true; status: UploadStatus; /** Why it failed, when status is failed. */ message?: string }
+  | { ok: false; error: string };
 
 const UPLOAD_COLUMNS = "id, kind, storage_path, file_name, status, processing_started_at, byte_size";
 
@@ -202,6 +204,13 @@ export async function completeUpload(input: unknown): Promise<CompleteResult> {
     return { ok: true, status: "failed" };
   }
 
-  const { data: after } = await supabase.from("uploads").select("status").eq("id", uploadId).single();
-  return { ok: true, status: after?.status ?? "processing" };
+  const { data: after } = await supabase
+    .from("uploads")
+    .select("status, error_message")
+    .eq("id", uploadId)
+    .single();
+  const status = after?.status ?? "processing";
+  return status === "failed"
+    ? { ok: true, status, message: after?.error_message ?? undefined }
+    : { ok: true, status };
 }

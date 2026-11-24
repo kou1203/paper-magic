@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { connection } from "next/server";
 import { CardTitle } from "@/components/ui/Card";
 import { KindTag } from "@/components/ui/SourceTag";
 import { StatusBadge } from "@/components/ui/StatusBadge";
@@ -20,6 +21,8 @@ const CELL = "py-[13px] align-middle";
 
 /** Upload history, newest first. Reads the session, so render inside Suspense. */
 export async function UploadHistory() {
+  // Dates are formatted relative to the current year: render per request.
+  await connection();
   const user = await getCurrentUser();
   const supabase = await createClient();
   const { data, error } = await supabase
