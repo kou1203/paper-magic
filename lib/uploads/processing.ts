@@ -3,7 +3,10 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { importStatement } from "@/lib/import/statement";
 import type { Database, Tables } from "@/lib/supabase/database.types";
 
-export type UploadToProcess = Pick<Tables<"uploads">, "id" | "kind" | "storage_path" | "file_name" | "byte_size">;
+export type UploadToProcess = Pick<
+  Tables<"uploads">,
+  "id" | "user_id" | "kind" | "storage_path" | "file_name" | "byte_size"
+>;
 
 /**
  * Hands a stored upload to the importer for its kind. Called once the original

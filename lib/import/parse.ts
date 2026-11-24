@@ -1,7 +1,15 @@
 import ExcelJS from "exceljs";
 import Papa from "papaparse";
 import { assertXlsxSignature, decodeCsv } from "./decode";
-import { readStatement, StatementFormatError, type ParsedStatement, type RawTable } from "./table";
+import { MAX_STATEMENT_ROWS, readStatement, StatementFormatError, type ParsedStatement, type RawTable } from "./table";
+import { zipUncompressedSize } from "./zip";
+
+/** A statement sheet is small; refuse archives that would inflate beyond this. */
+export const MAX_XLSX_UNCOMPRESSED_BYTES = 50 * 1024 * 1024;
+/** Columns read per row; statements have a handful, a far-away stray cell must not widen every row. */
+export const MAX_XLSX_COLUMNS = 50;
+/** Rows above the header (titles, account info) plus a little slack. */
+const MAX_XLSX_ROWS = MAX_STATEMENT_ROWS + 100;
 
 /** CSV bytes → statement rows. */
 export function parseCsvStatement(bytes: Uint8Array): ParsedStatement & { encoding: string } {
@@ -22,7 +30,7 @@ function cellText(value: ExcelJS.CellValue): string {
     // exceljs gives dates at UTC midnight for date-only cells.
     return value.toISOString().slice(0, 10);
   }
-  if (typeof value === "number") return Number.isInteger(value) ? String(value) : String(value);
+  if (typeof value === "number") return String(value);
   if (typeof value === "string" || typeof value === "boolean") return String(value);
   if (typeof value === "object") {
     if ("result" in value) return cellText(value.result as ExcelJS.CellValue);
@@ -35,6 +43,9 @@ function cellText(value: ExcelJS.CellValue): string {
 /** xlsx bytes → statement rows from the first worksheet. */
 export async function parseXlsxStatement(bytes: Uint8Array): Promise<ParsedStatement> {
   assertXlsxSignature(bytes);
+  if (zipUncompressedSize(bytes) > MAX_XLSX_UNCOMPRESSED_BYTES) {
+    throw new StatementFormatError("Excelファイルの中身が大きすぎます。明細のシートだけを保存し直してください。");
+  }
   const workbook = new ExcelJS.Workbook();
   try {
     await workbook.xlsx.load(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
@@ -44,15 +55,24 @@ export async function parseXlsxStatement(bytes: Uint8Array): Promise<ParsedState
   const sheet = workbook.worksheets[0];
   if (!sheet) throw new StatementFormatError("Excelファイルにシートがありません。");
 
+  // rowCount is the last used row number (cheap). A stray cell far down the
+  // sheet would otherwise make us walk a million rows.
+  if (sheet.rowCount > MAX_XLSX_ROWS) {
+    throw new StatementFormatError(
+      `1つのファイルで取り込めるのは${MAX_STATEMENT_ROWS.toLocaleString("ja-JP")}行までです（シートの${sheet.rowCount.toLocaleString("ja-JP")}行目に値があります）。`,
+    );
+  }
+
   const table: RawTable = [];
-  sheet.eachRow({ includeEmpty: true }, (row, rowNumber) => {
+  // Only rows that hold data; each read once, capped at MAX_XLSX_COLUMNS.
+  sheet.eachRow((row, rowNumber) => {
+    const values = row.values as ExcelJS.CellValue[];
+    const width = Math.min(values.length - 1, MAX_XLSX_COLUMNS);
     const cells: string[] = [];
-    for (let col = 1; col <= Math.max(row.cellCount, sheet.columnCount); col++) {
-      cells.push(cellText(row.getCell(col).value));
-    }
+    for (let col = 1; col <= width; col++) cells.push(cellText(values[col]));
     table[rowNumber - 1] = cells;
   });
-  // eachRow skips trailing gaps; fill holes so line numbers match the sheet.
+  // Fill skipped (empty) rows so line numbers match the sheet.
   for (let i = 0; i < table.length; i++) table[i] ??= [];
   return readStatement(table);
 }

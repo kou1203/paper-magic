@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { connection } from "next/server";
 import { CardTitle } from "@/components/ui/Card";
 import { KindTag } from "@/components/ui/SourceTag";
 import { StatusBadge } from "@/components/ui/StatusBadge";
@@ -13,7 +12,7 @@ const HISTORY_LIMIT = 50;
 
 type HistoryRow = Pick<
   Tables<"uploads">,
-  "id" | "kind" | "file_name" | "status" | "row_count" | "error_message" | "created_at"
+  "id" | "kind" | "file_name" | "status" | "row_count" | "skipped_count" | "error_message" | "created_at"
 >;
 
 const HEAD = "py-2.5 font-semibold";
@@ -21,13 +20,11 @@ const CELL = "py-[13px] align-middle";
 
 /** Upload history, newest first. Reads the session, so render inside Suspense. */
 export async function UploadHistory() {
-  // Dates are formatted relative to the current year: render per request.
-  await connection();
   const user = await getCurrentUser();
   const supabase = await createClient();
   const { data, error } = await supabase
     .from("uploads")
-    .select("id, kind, file_name, status, row_count, error_message, created_at")
+    .select("id, kind, file_name, status, row_count, skipped_count, error_message, created_at")
     // Explicit owner filter (RLS enforces it too) so uploads_user_created_idx is used.
     .eq("user_id", user.id)
     .order("created_at", { ascending: false })
@@ -90,9 +87,13 @@ function HistoryItem({ row }: { row: HistoryRow }) {
         <span className="block truncate" title={row.file_name}>
           {row.file_name}
         </span>
-        {row.status === "failed" && row.error_message ? (
-          <span className="block text-xs text-muted">{row.error_message}</span>
+        {row.status === "completed" && row.skipped_count > 0 ? (
+          <span className="num block text-xs text-muted">
+            スキップ {row.skipped_count}件（取り込み済みの重複・読み取れない行）
+          </span>
         ) : null}
+        {/* Failure reasons, and notes about skipped lines on completed imports. */}
+        {row.error_message ? <span className="block text-xs text-muted">{row.error_message}</span> : null}
       </td>
       <td className={`${CELL} num text-right`}>{counted ? `${row.row_count}件` : "—"}</td>
       <td className={`${CELL} num pl-3.5 text-muted`}>{formatDateTime(row.created_at)}</td>

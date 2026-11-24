@@ -4,7 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, TablesInsert } from "@/lib/supabase/database.types";
 import type { UploadToProcess } from "@/lib/uploads/processing";
 import { parseCsvStatement, parseXlsxStatement } from "./parse";
-import { StatementFormatError, dedupeSource, summariseErrors, type ParsedStatement } from "./table";
+import { StatementFormatError, dedupeSource, normaliseCategory, summariseErrors, truncate, type ParsedStatement } from "./table";
 
 type Supabase = SupabaseClient<Database>;
 
@@ -16,12 +16,14 @@ function dedupeKey(source: string): string {
   return `stmt:${createHash("sha256").update(source).digest("hex")}`;
 }
 
-async function markFailed(supabase: Supabase, uploadId: string, message: string): Promise<void> {
-  await supabase
+/** Records a failure; throws if even that fails, so the caller's fallback runs. */
+async function markFailed(supabase: Supabase, uploadId: string, message: string, rowCount = 0): Promise<void> {
+  const { error } = await supabase
     .from("uploads")
-    .update({ status: "failed", error_message: message.slice(0, 2000) })
+    .update({ status: "failed", error_message: truncate(message, 2000), row_count: rowCount })
     .eq("id", uploadId)
     .eq("status", "processing");
+  if (error) throw new Error(`アップロードの状態を更新できませんでした: ${error.message}`);
 }
 
 /** Maps imported category names to account categories; unknown names go to 雑費. */
@@ -33,7 +35,7 @@ async function loadCategoryResolver(supabase: Supabase): Promise<(name: string |
   if (mappings.error || misc.error) {
     throw new Error(`勘定科目の対応表を読み込めませんでした: ${(mappings.error ?? misc.error)?.message}`);
   }
-  const byName = new Map(mappings.data.map((m) => [m.source_category, m.category_id]));
+  const byName = new Map(mappings.data.map((m) => [normaliseCategory(m.source_category), m.category_id]));
   return (name) => (name !== null && byName.get(name)) || misc.data.id;
 }
 
@@ -57,8 +59,6 @@ async function readUpload(supabase: Supabase, upload: UploadToProcess): Promise<
  * are skipped and summarised on the upload; a file with no usable lines fails.
  */
 export async function importStatement(supabase: Supabase, upload: UploadToProcess): Promise<void> {
-  // The storage path starts with the owner's id (enforced by a CHECK constraint).
-  const userId = upload.storage_path.split("/")[0];
 
   let parsed: ParsedStatement;
   try {
@@ -80,7 +80,7 @@ export async function importStatement(supabase: Supabase, upload: UploadToProces
   const resolveCategory = await loadCategoryResolver(supabase);
   const keys = dedupeSource(parsed.rows);
   const records: TablesInsert<"expenses">[] = parsed.rows.map((row, i) => ({
-    user_id: userId,
+    user_id: upload.user_id,
     upload_id: upload.id,
     date: row.date,
     description: row.description,
@@ -99,7 +99,19 @@ export async function importStatement(supabase: Supabase, upload: UploadToProces
       .from("expenses")
       .upsert(records.slice(i, i + CHUNK), { onConflict: "user_id,dedupe_key", ignoreDuplicates: true })
       .select("id");
-    if (error) throw new Error(`経費を保存できませんでした: ${error.message}`);
+    if (error) {
+      // Earlier chunks are already saved. Say so plainly; uploading the same
+      // file again is safe, because saved lines are skipped by their keys.
+      console.error("importStatement: chunk failed", error);
+      const done = inserted > 0 ? `${inserted}件を保存した後に` : "";
+      await markFailed(
+        supabase,
+        upload.id,
+        `${done}保存に失敗しました。同じファイルをもう一度アップロードすると、残りの行を取り込めます。`,
+        inserted,
+      );
+      return;
+    }
     inserted += data.length;
   }
 

@@ -22,6 +22,12 @@ export type DecodedText = { text: string; encoding: "utf-8" | "shift_jis" };
  * Binary data (NUL bytes) is rejected rather than parsed as text.
  */
 export function decodeCsv(bytes: Uint8Array): DecodedText {
+  if (startsWith(bytes, [0xff, 0xfe]) || startsWith(bytes, [0xfe, 0xff])) {
+    // Excel's "Unicode テキスト" export.
+    throw new StatementFormatError(
+      "UTF-16 のファイルには対応していません。「CSV UTF-8（コンマ区切り）」で保存し直してください。",
+    );
+  }
   if (bytes.includes(0)) {
     throw new StatementFormatError("CSVファイルとして読み取れませんでした（テキストではありません）。");
   }

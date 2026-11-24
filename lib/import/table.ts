@@ -1,4 +1,4 @@
-import { parseAmount } from "@/lib/expenses/validation";
+import { MAX_AMOUNT_JPY, parseAmount } from "@/lib/expenses/validation";
 
 /** A statement as rows of cell strings, before any interpretation. */
 export type RawTable = string[][];
@@ -43,6 +43,17 @@ const HEADER_ALIASES: Record<ColumnRole, readonly string[]> = {
   ],
   category: ["category", "カテゴリ", "カテゴリー", "分類", "費目", "勘定科目"],
 };
+
+/** Cuts text to `max` characters without splitting an emoji (surrogate pair). */
+export function truncate(value: string, max: number): string {
+  const chars = Array.from(value);
+  return chars.length <= max ? value : chars.slice(0, max).join("");
+}
+
+/** Imported category names are matched after NFKC, so ＳａａＳ and SaaS are the same. */
+export function normaliseCategory(value: string): string {
+  return value.normalize("NFKC").trim();
+}
 
 /** Full-width → half-width, lower case, no spaces or bracketed units like "（円）". */
 export function normaliseHeader(value: string): string {
@@ -135,15 +146,17 @@ export function readStatement(table: RawTable): ParsedStatement {
     }
 
     const date = normaliseDate(cells[columns.date] ?? "");
-    const description = (cells[columns.description] ?? "").normalize("NFKC").trim().slice(0, 500);
+    const description = truncate((cells[columns.description] ?? "").normalize("NFKC").trim(), 500);
     const amount = parseAmount(cells[columns.amount] ?? "");
-    const category = columns.category === undefined ? "" : (cells[columns.category] ?? "").trim();
+    const category = columns.category === undefined ? "" : normaliseCategory(cells[columns.category] ?? "");
 
     if (!date) errors.push({ line, reason: "日付を読み取れません" });
     else if (!description) errors.push({ line, reason: "摘要が空です" });
     else if (amount === null) errors.push({ line, reason: "金額を読み取れません" });
     else if (amount === 0) errors.push({ line, reason: "金額が0円です" });
-    else rows.push({ line, date, description, amountJpy: amount, sourceCategory: category ? category.slice(0, 100) : null });
+    // Same limit as the manual form; also keeps values inside the integer column.
+    else if (Math.abs(amount) > MAX_AMOUNT_JPY) errors.push({ line, reason: "金額が大きすぎます" });
+    else rows.push({ line, date, description, amountJpy: amount, sourceCategory: category ? truncate(category, 100) : null });
   }
   return { rows, errors };
 }
