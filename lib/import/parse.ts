@@ -2,7 +2,7 @@ import ExcelJS from "exceljs";
 import Papa from "papaparse";
 import { assertXlsxSignature, decodeCsv } from "./decode";
 import { MAX_STATEMENT_ROWS, readStatement, StatementFormatError, type ParsedStatement, type RawTable } from "./table";
-import { zipUncompressedSize } from "./zip";
+import { assertZipInflatesWithin } from "./zip";
 
 /** A statement sheet is small; refuse archives that would inflate beyond this. */
 export const MAX_XLSX_UNCOMPRESSED_BYTES = 50 * 1024 * 1024;
@@ -43,9 +43,8 @@ function cellText(value: ExcelJS.CellValue): string {
 /** xlsx bytes → statement rows from the first worksheet. */
 export async function parseXlsxStatement(bytes: Uint8Array): Promise<ParsedStatement> {
   assertXlsxSignature(bytes);
-  if (zipUncompressedSize(bytes) > MAX_XLSX_UNCOMPRESSED_BYTES) {
-    throw new StatementFormatError("Excelファイルの中身が大きすぎます。明細のシートだけを保存し直してください。");
-  }
+  // Really inflate (with a hard cap) before exceljs expands it in memory.
+  assertZipInflatesWithin(bytes, MAX_XLSX_UNCOMPRESSED_BYTES);
   const workbook = new ExcelJS.Workbook();
   try {
     await workbook.xlsx.load(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
