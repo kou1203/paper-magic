@@ -34,9 +34,9 @@ description: Playwright で Next.js の画面を E2E テストする。「E2E �
    ```sh
    npx playwright install chromium
    ```
-2. `.env.local`: `NEXT_PUBLIC_SUPABASE_URL` と `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` が必要。値は表示しない。キーの有無だけ確かめる。
+2. `.env.local`: `NEXT_PUBLIC_SUPABASE_URL` と `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` が必要。値は表示しない。キーごとに値があるか（`<set>`）空か（`<empty>`）だけ確かめる。
    ```sh
-   sed 's/=.*/=<set>/' .env.local
+   sed -E -e '/^#/d' -e 's/=.+$/=<set>/' -e 's/=$/=<empty>/' .env.local
    ```
 3. ログイン後の画面もテストするなら、`.env.local` に `E2E_USER_EMAIL` と `E2E_USER_PASSWORD` を設定する。メール確認済みの既存アカウントを使う（テスト専用アカウントが望ましい）。未設定なら `setup` と `authenticated` はスキップされ、失敗にはならない。スキップされたことは結果の報告に必ず書く。認証情報を自分で作ったり推測したりせず、必要ならユーザーに設定を頼む。
 
@@ -61,7 +61,9 @@ npm run test:e2e -- -g "リダイレクト"          # テスト名で絞り込�
 | `Another next dev server is already running` | 同じディレクトリで `npm run dev` が動いている（Next.js は 1 ディレクトリ 1 台まで）。そのサーバーに向けて `E2E_BASE_URL=http://localhost:3000 npm run test:e2e` で実行するか、ユーザーに止めてよいか確認する |
 | Supabase の環境変数のエラー | `.env.local` が無いか、キーが足りない。手順 2 を確認する |
 
-`E2E_BASE_URL` を指定すると dev サーバーは起動せず、そのURLをテストする。Vercel のプレビュー環境も同じ方法でテストできる。
+`E2E_BASE_URL` を指定すると dev サーバーは起動せず、そのURLをテストする。Vercel のプレビュー環境も同じ方法でテストできる。ただし Deployment Protection が有効だと 401 のページが返る。また、テスト用アカウントは、そのデプロイが接続している Supabase に存在している必要がある。
+
+自分で起動した dev サーバーを同じポートで使い回したいときだけ、`E2E_REUSE_SERVER=1` を付ける（既定はオフ。同じポートで別のブランチのサーバーが動いていると、そのコードをテストしてしまうため）。
 
 ## 4. 結果を読む・失敗を調べる
 
@@ -73,8 +75,9 @@ npm run test:e2e -- -g "リダイレクト"          # テスト名で絞り込�
   ```
 - 失敗の原因が「アプリのバグ」か「テストの期待値の誤り」かを切り分ける。アプリの実際の挙動をコード（`lib/auth/paths.ts`、`lib/supabase/proxy.ts` など）で確かめてから直す。テストを通すためだけに期待値を緩めない。アプリのバグだと判断したら、勝手に直さずユーザーに報告する。
 - 不安定なテストは `--repeat-each=5` で再現を確かめる。
+- `authenticated` の失敗時に残るトレースや動画には、テスト用アカウントのセッション（Cookie）が入る。`test-results/` と `playwright-report/` は外部に共有せず、CI の公開成果物にもしない（`setup` はパスワードが残らないよう、トレースなどを記録しない設定にしてある）。
 
-報告には、通過・失敗・スキップの件数、失敗したテスト名と原因、スキップの理由を書く。
+報告には、通過・失敗・スキップの件数、失敗したテスト名と原因、スキップの理由を書く。`setup` が失敗すると `authenticated` は「did not run」になり、スキップとは別に数えられる。その件数と原因（認証情報の誤り、メール未確認など）も報告する。
 
 ## 5. テストを追加する
 
@@ -85,7 +88,8 @@ npm run test:e2e -- -g "リダイレクト"          # テスト名で絞り込�
   ```
 - 要素は `getByRole` / `getByLabel` / `getByText` で、画面に表示される日本語で探す。CSS クラス（Tailwind）には依存しない。
 - 待ち時間は `waitForTimeout` ではなく、`expect(...).toBeVisible()` や `toHaveURL()` などの自動で待つアサーションで表す。
+- クライアントの state だけを変えるクリック（タブの切り替えなど）は、ハイドレーション前だと無視される。`expect(async () => { click; expect(...) }).toPass()` でクリックとアサーションをまとめて再試行する（`e2e/public/login.spec.ts` の切り替えのテストを参照）。
 - `@/` のパスエイリアスで `lib/` の定数（例: `NAV_ITEMS`）を読み込める。画面の文言と定数を二重に管理しない。
-- テストはリモートの Supabase に接続する。データを作成・更新・削除するテストを書くときは、テスト専用アカウントで行い、作ったデータをテストの中で片付ける。ログアウト（`signOut`）はセッションを失効させ、保存済みのセッションを使う他のテストを壊すので、ログイン後のテストの中では行わない。
+- テストはリモートの Supabase に接続する。データを作成・更新・削除するテストを書くときは、テスト専用アカウントで行い、作ったデータをテストの中で片付ける。複数の worktree が同じアカウントで並列にテストすることがあるので、作るデータには一意な接頭辞（例: `e2e-${Date.now()}`）を付け、他のテストのデータに触れないようにする。ログアウト（`signOut`）はセッションを失効させ、保存済みのセッションを使う他のテストを壊すので、ログイン後のテストの中では行わない。
 - 新しい要素の探し方に迷ったら、`npx playwright codegen http://localhost:3100` で操作を記録するか、Playwright MCP（`mcp__playwright__browser_snapshot`）で画面のアクセシビリティツリーを確かめる。
 - 追加したら対象のファイルだけ実行して通ることを確かめ、`npm run lint` と `npx tsc --noEmit` も通す。

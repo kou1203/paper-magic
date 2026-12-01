@@ -4,9 +4,13 @@ import { AUTH_STATE_PATH } from "./e2e/support/test-user";
 
 // Read .env.local the same way `next dev` does, so the test runner sees the
 // test-user credentials (E2E_USER_EMAIL / E2E_USER_PASSWORD) too.
-loadEnvConfig(process.cwd());
+// `true` = development mode, the same files `next dev` reads (never .env.production*).
+loadEnvConfig(process.cwd(), true);
 
 const PORT = Number(process.env.E2E_PORT ?? 3100);
+if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) {
+  throw new Error(`E2E_PORT must be a port number, got "${process.env.E2E_PORT}"`);
+}
 /** Point at an already running app (e.g. a preview deploy) instead of starting `next dev`. */
 const externalBaseURL = process.env.E2E_BASE_URL;
 const baseURL = externalBaseURL ?? `http://localhost:${PORT}`;
@@ -32,7 +36,12 @@ export default defineConfig({
   },
   projects: [
     // Signs in once and saves the session for the "authenticated" project.
-    { name: "setup", testMatch: /auth\.setup\.ts$/ },
+    // No trace/video/screenshot: they would record the test user's password.
+    {
+      name: "setup",
+      testMatch: /auth\.setup\.ts$/,
+      use: { ...devices["Desktop Chrome"], trace: "off", video: "off", screenshot: "off" },
+    },
     {
       name: "public",
       testDir: "./e2e/public",
