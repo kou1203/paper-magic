@@ -6,6 +6,10 @@ import { UploadPanel } from "./UploadPanel";
 
 export const metadata: Metadata = { title: "アップロード" };
 
+// completeUpload (a Server Action on this page) reads each receipt with Claude,
+// which can take a minute or more, including the SDK's retries on rate limits.
+export const maxDuration = 300;
+
 function HistorySkeleton() {
   return (
     <section aria-hidden className="border border-line bg-white px-6 pt-[22px] pb-6">

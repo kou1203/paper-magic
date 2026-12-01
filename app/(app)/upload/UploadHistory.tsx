@@ -6,13 +6,22 @@ import { getCurrentUser } from "@/lib/auth/current-user";
 import { formatDateTime } from "@/lib/format";
 import { createClient } from "@/lib/supabase/server";
 import type { Tables } from "@/lib/supabase/database.types";
+import { STALE_MESSAGE, isStaleProcessing } from "@/lib/uploads/stale";
 
 /** How many recent uploads the history shows. */
 const HISTORY_LIMIT = 50;
 
 type HistoryRow = Pick<
   Tables<"uploads">,
-  "id" | "kind" | "file_name" | "status" | "row_count" | "skipped_count" | "error_message" | "created_at"
+  | "id"
+  | "kind"
+  | "file_name"
+  | "status"
+  | "row_count"
+  | "skipped_count"
+  | "error_message"
+  | "created_at"
+  | "processing_started_at"
 >;
 
 const HEAD = "py-2.5 font-semibold";
@@ -24,7 +33,7 @@ export async function UploadHistory() {
   const supabase = await createClient();
   const { data, error } = await supabase
     .from("uploads")
-    .select("id, kind, file_name, status, row_count, skipped_count, error_message, created_at")
+    .select("id, kind, file_name, status, row_count, skipped_count, error_message, created_at, processing_started_at")
     // Explicit owner filter (RLS enforces it too) so uploads_user_created_idx is used.
     .eq("user_id", user.id)
     .order("created_at", { ascending: false })
@@ -67,7 +76,11 @@ export async function UploadHistory() {
           </thead>
           <tbody>
             {data.map((row) => (
-              <HistoryItem key={row.id} row={row} />
+              // An import cut off by the time limit: shown as failed until the next upload records it.
+              <HistoryItem
+                key={row.id}
+                row={isStaleProcessing(row) ? { ...row, status: "failed", error_message: STALE_MESSAGE } : row}
+              />
             ))}
           </tbody>
         </table>

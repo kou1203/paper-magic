@@ -7,6 +7,7 @@ import { createClient } from "@/lib/supabase/server";
 import type { Database } from "@/lib/supabase/database.types";
 import { startProcessing } from "@/lib/uploads/processing";
 import { UPLOAD_GROUPS, checkFile, contentTypeFor, extensionOf, storagePathFor } from "@/lib/uploads/rules";
+import { failStaleUploads } from "@/lib/uploads/stale";
 
 type UploadStatus = Database["public"]["Enums"]["upload_status"];
 
@@ -77,8 +78,11 @@ export async function prepareUploads(input: unknown): Promise<PrepareResult> {
     prepared.push({ index, uploadId, storagePath, contentType: check.contentType });
   });
 
+  const supabase = await createClient();
+  // Imports cut off by the time limit never finish on their own; close them out.
+  await failStaleUploads(supabase, user.id);
+
   if (rows.length > 0) {
-    const supabase = await createClient();
     const { error } = await supabase.from("uploads").insert(rows);
     if (error) {
       console.error("prepareUploads: insert failed", error);
@@ -121,6 +125,8 @@ export async function completeUpload(input: unknown): Promise<CompleteResult> {
 
   const user = await getCurrentUser();
   const supabase = await createClient();
+  // A retry of an import that was cut off then reports `failed` instead of `processing` forever.
+  await failStaleUploads(supabase, user.id);
 
   const { data: upload, error } = await supabase
     .from("uploads")

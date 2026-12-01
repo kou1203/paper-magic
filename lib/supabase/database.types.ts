@@ -79,6 +79,7 @@ export type Database = {
           description: string
           id: string
           invoice_number: string | null
+          receipt_data: Json | null
           source: Database["public"]["Enums"]["expense_source"]
           source_category: string | null
           status: Database["public"]["Enums"]["expense_status"]
@@ -98,6 +99,7 @@ export type Database = {
           description?: string
           id?: string
           invoice_number?: string | null
+          receipt_data?: Json | null
           source: Database["public"]["Enums"]["expense_source"]
           source_category?: string | null
           status?: Database["public"]["Enums"]["expense_status"]
@@ -117,6 +119,7 @@ export type Database = {
           description?: string
           id?: string
           invoice_number?: string | null
+          receipt_data?: Json | null
           source?: Database["public"]["Enums"]["expense_source"]
           source_category?: string | null
           status?: Database["public"]["Enums"]["expense_status"]
