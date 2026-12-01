@@ -1,4 +1,5 @@
 import ExcelJS from "exceljs";
+import JSZip from "jszip";
 import { deflateRawSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { decodeCsv } from "./decode";
@@ -98,6 +99,42 @@ describe("xlsx limits", () => {
     const forged = makeZip([{ name: "a.xml", raw: Buffer.from("<a>hello</a>") }], { comment: fake });
     expect(() => assertZipInflatesWithin(forged, MAX_XLSX_UNCOMPRESSED_BYTES)).toThrow(/読み取れませんでした/);
   });
+
+  it("refuses EOCD disk numbers that would send JSZip down its ZIP64 path", () => {
+    const entries = [{ name: "a.xml", raw: Buffer.from("<a>hello</a>") }];
+    for (const layout of [{ diskNumber: 0xffff }, { directoryDisk: 0xffff }, { diskNumber: 1 }]) {
+      expect(() => assertZipInflatesWithin(makeZip(entries, layout), MAX_XLSX_UNCOMPRESSED_BYTES)).toThrow(
+        /読み取れませんでした/,
+      );
+    }
+  });
+
+  // Differential check against the ZIP reader exceljs really uses: whenever the
+  // guard accepts an archive, JSZip must see the same entries and inflate them
+  // to exactly the total the guard measured. A new interpretation gap between
+  // the two would show up here.
+  it("agrees with JSZip on every archive it accepts", async () => {
+    const workbook = await xlsx((sheet) => {
+      sheet.addRow(["日付", "摘要", "金額"]);
+      sheet.addRow(["2024-06-01", "カフェ", 480]);
+    });
+    const archives: Uint8Array[] = [
+      workbook,
+      makeZip([{ name: "a.xml", raw: Buffer.from("<a>hello</a>") }]),
+      makeZip([{ name: "a.xml", raw: Buffer.from("<a>hello</a>") }], { comment: Buffer.from("statement") }),
+      makeZip([
+        { name: "a.xml", raw: Buffer.from("<a>hello</a>") },
+        { name: "b.xml", raw: Buffer.alloc(64 * 1024, 0x20) },
+      ]),
+    ];
+    for (const archive of archives) {
+      const total = assertZipInflatesWithin(archive, MAX_XLSX_UNCOMPRESSED_BYTES);
+      const zip = await JSZip.loadAsync(archive);
+      const files = Object.values(zip.files).filter((file) => !file.dir);
+      const sizes = await Promise.all(files.map(async (file) => (await file.async("uint8array")).byteLength));
+      expect(sizes.reduce((sum, size) => sum + size, 0)).toBe(total);
+    }
+  });
 });
 
 describe("value limits", () => {
@@ -143,7 +180,14 @@ describe("value limits", () => {
  */
 function makeZip(
   entries: { name: string; raw: Buffer; declared?: number }[],
-  layout: { declaredEntries?: number; gapBeforeEocd?: number; directorySizeDelta?: number; comment?: Buffer } = {},
+  layout: {
+    declaredEntries?: number;
+    gapBeforeEocd?: number;
+    directorySizeDelta?: number;
+    comment?: Buffer;
+    diskNumber?: number;
+    directoryDisk?: number;
+  } = {},
 ): Uint8Array {
   const locals: Buffer[] = [];
   const centrals: Buffer[] = [];
@@ -177,6 +221,8 @@ function makeZip(
   eocd.writeUInt32LE(0x06054b50, 0);
   const count = layout.declaredEntries ?? entries.length;
   const comment = layout.comment ?? Buffer.alloc(0);
+  eocd.writeUInt16LE(layout.diskNumber ?? 0, 4);
+  eocd.writeUInt16LE(layout.directoryDisk ?? 0, 6);
   eocd.writeUInt16LE(count, 8);
   eocd.writeUInt16LE(count, 10);
   eocd.writeUInt32LE(directory.byteLength + (layout.directorySizeDelta ?? 0), 12);

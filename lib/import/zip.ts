@@ -42,12 +42,18 @@ export function assertZipInflatesWithin(bytes: Uint8Array, budget: number): numb
   }
   if (eocd < 0) throw invalid();
 
+  const diskNumber = view.getUint16(eocd + 4, true);
+  const directoryDisk = view.getUint16(eocd + 6, true);
   const diskEntries = view.getUint16(eocd + 8, true);
   const entries = view.getUint16(eocd + 10, true);
   const directorySize = view.getUint32(eocd + 12, true);
   const directoryOffset = view.getUint32(eocd + 16, true);
   const commentLength = view.getUint16(eocd + 20, true);
-  if (entries === 0xffff || directoryOffset === 0xffffffff) throw invalid(); // ZIP64
+  // Only plain single-disk archives. JSZip switches to ZIP64 (and re-reads the
+  // directory location from a ZIP64 record found anywhere in the file) when
+  // ANY of these EOCD fields holds its maximum value, disk numbers included.
+  if (diskNumber !== 0 || directoryDisk !== 0) throw invalid();
+  if (entries === 0xffff || directorySize === 0xffffffff || directoryOffset === 0xffffffff) throw invalid(); // ZIP64
   if (entries > MAX_ZIP_ENTRIES) throw tooLarge();
   // The checks below pin the archive layout so that this function inspects
   // exactly the entries JSZip (inside exceljs) will later read. JSZip shifts
