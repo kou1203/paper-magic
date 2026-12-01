@@ -146,6 +146,8 @@ export function readStatement(table: RawTable): ParsedStatement {
     }
 
     const date = normaliseDate(cells[columns.date] ?? "");
+    // Stored NFKC-normalised (half-width ｶﾅ → full-width カナ, full-width ＡＢＣ → ABC) so the
+    // same shop reads and dedupes the same whichever card or bank wrote the file.
     const description = truncate((cells[columns.description] ?? "").normalize("NFKC").trim(), 500);
     const amount = parseAmount(cells[columns.amount] ?? "");
     const category = columns.category === undefined ? "" : normaliseCategory(cells[columns.category] ?? "");

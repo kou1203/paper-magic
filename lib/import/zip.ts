@@ -42,12 +42,22 @@ export function assertZipInflatesWithin(bytes: Uint8Array, budget: number): numb
   }
   if (eocd < 0) throw invalid();
 
+  const diskEntries = view.getUint16(eocd + 8, true);
   const entries = view.getUint16(eocd + 10, true);
   const directorySize = view.getUint32(eocd + 12, true);
   const directoryOffset = view.getUint32(eocd + 16, true);
+  const commentLength = view.getUint16(eocd + 20, true);
   if (entries === 0xffff || directoryOffset === 0xffffffff) throw invalid(); // ZIP64
   if (entries > MAX_ZIP_ENTRIES) throw tooLarge();
-  if (directoryOffset + directorySize > eocd) throw invalid();
+  // The checks below pin the archive layout so that this function inspects
+  // exactly the entries JSZip (inside exceljs) will later read. JSZip shifts
+  // every offset when the directory does not end right at the EOCD, and it
+  // reads central headers for as long as their signature repeats, ignoring the
+  // declared count. Any slack would let a decoy directory pass here while the
+  // real one (a zip bomb) is inflated by exceljs.
+  if (eocd + EOCD_MIN_LENGTH + commentLength !== bytes.byteLength) throw invalid();
+  if (diskEntries !== entries) throw invalid();
+  if (directoryOffset + directorySize !== eocd) throw invalid();
 
   let total = 0;
   let offset = directoryOffset;
@@ -58,10 +68,10 @@ export function assertZipInflatesWithin(bytes: Uint8Array, budget: number): numb
     const declaredSize = view.getUint32(offset + 24, true);
     const nameLength = view.getUint16(offset + 28, true);
     const extraLength = view.getUint16(offset + 30, true);
-    const commentLength = view.getUint16(offset + 32, true);
+    const entryCommentLength = view.getUint16(offset + 32, true);
     const localOffset = view.getUint32(offset + 42, true);
     if (compressedSize === 0xffffffff || declaredSize === 0xffffffff || localOffset === 0xffffffff) throw invalid();
-    offset += 46 + nameLength + extraLength + commentLength;
+    offset += 46 + nameLength + extraLength + entryCommentLength;
 
     // The data starts after the *local* header, whose name/extra lengths may differ.
     if (localOffset + 30 > bytes.byteLength || view.getUint32(localOffset, true) !== LOCAL_HEADER_SIGNATURE) {
@@ -91,5 +101,7 @@ export function assertZipInflatesWithin(bytes: Uint8Array, budget: number): numb
     total += actualSize;
     if (total > budget) throw tooLarge();
   }
+  // The declared count must cover the whole directory: no unchecked headers after it.
+  if (offset !== eocd) throw invalid();
   return total;
 }

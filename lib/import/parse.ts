@@ -4,8 +4,12 @@ import { assertXlsxSignature, decodeCsv } from "./decode";
 import { MAX_STATEMENT_ROWS, readStatement, StatementFormatError, type ParsedStatement, type RawTable } from "./table";
 import { assertZipInflatesWithin } from "./zip";
 
-/** A statement sheet is small; refuse archives that would inflate beyond this. */
-export const MAX_XLSX_UNCOMPRESSED_BYTES = 50 * 1024 * 1024;
+/**
+ * A statement sheet is small; refuse archives that would inflate beyond this.
+ * exceljs expands every part into objects several times the XML size, so the
+ * limit stays well below what one request can afford in memory.
+ */
+export const MAX_XLSX_UNCOMPRESSED_BYTES = 20 * 1024 * 1024;
 /** Columns read per row; statements have a handful, a far-away stray cell must not widen every row. */
 export const MAX_XLSX_COLUMNS = 50;
 /** Rows above the header (titles, account info) plus a little slack. */

@@ -67,6 +67,37 @@ describe("xlsx limits", () => {
     const many = makeZip(Array.from({ length: MAX_ZIP_ENTRIES + 1 }, (_, i) => ({ name: `f${i}`, raw: Buffer.from("x") })));
     expect(() => assertZipInflatesWithin(many, MAX_XLSX_UNCOMPRESSED_BYTES)).toThrow(/大きすぎます/);
   });
+
+  // JSZip (inside exceljs) reads central headers while their signature repeats and
+  // shifts offsets when the directory does not end at the EOCD. The guard must
+  // refuse any layout where it could check a different set of entries than JSZip.
+  const bombEntries = () => [
+    { name: "a.txt", raw: Buffer.from("x") },
+    { name: "xl/sharedStrings.xml", raw: Buffer.alloc(200 * 1024 * 1024, 0x20) },
+  ];
+
+  it("refuses an EOCD that under-counts its entries (hiding a bomb after the counted ones)", () => {
+    const bomb = makeZip(bombEntries(), { declaredEntries: 1 });
+    const started = Date.now();
+    expect(() => assertZipInflatesWithin(bomb, MAX_XLSX_UNCOMPRESSED_BYTES)).toThrow(/読み取れませんでした/);
+    expect(Date.now() - started).toBeLessThan(3000);
+  });
+
+  it("refuses a directory that does not end right at the EOCD", () => {
+    const shifted = makeZip([{ name: "a.xml", raw: Buffer.from("<a>hello</a>") }], { gapBeforeEocd: 46 });
+    expect(() => assertZipInflatesWithin(shifted, MAX_XLSX_UNCOMPRESSED_BYTES)).toThrow(/読み取れませんでした/);
+    const understated = makeZip([{ name: "a.xml", raw: Buffer.from("<a>hello</a>") }], { directorySizeDelta: -10 });
+    expect(() => assertZipInflatesWithin(understated, MAX_XLSX_UNCOMPRESSED_BYTES)).toThrow(/読み取れませんでした/);
+  });
+
+  it("refuses a fake EOCD signature inside the comment, but accepts an honest comment", () => {
+    const honest = makeZip([{ name: "a.xml", raw: Buffer.from("<a>hello</a>") }], { comment: Buffer.from("statement") });
+    expect(assertZipInflatesWithin(honest, MAX_XLSX_UNCOMPRESSED_BYTES)).toBe(12);
+    const fake = Buffer.alloc(22);
+    fake.writeUInt32LE(0x06054b50, 0);
+    const forged = makeZip([{ name: "a.xml", raw: Buffer.from("<a>hello</a>") }], { comment: fake });
+    expect(() => assertZipInflatesWithin(forged, MAX_XLSX_UNCOMPRESSED_BYTES)).toThrow(/読み取れませんでした/);
+  });
 });
 
 describe("value limits", () => {
@@ -106,8 +137,14 @@ describe("value limits", () => {
   });
 });
 
-/** Builds a deflate ZIP by hand; `declared` overrides the uncompressed size written in the headers. */
-function makeZip(entries: { name: string; raw: Buffer; declared?: number }[]): Uint8Array {
+/**
+ * Builds a deflate ZIP by hand; `declared` overrides the uncompressed size written in the headers.
+ * `layout` forges the EOCD: a smaller entry count, a gap before it, a wrong directory size, a comment.
+ */
+function makeZip(
+  entries: { name: string; raw: Buffer; declared?: number }[],
+  layout: { declaredEntries?: number; gapBeforeEocd?: number; directorySizeDelta?: number; comment?: Buffer } = {},
+): Uint8Array {
   const locals: Buffer[] = [];
   const centrals: Buffer[] = [];
   let offset = 0;
@@ -138,9 +175,13 @@ function makeZip(entries: { name: string; raw: Buffer; declared?: number }[]): U
   const directory = Buffer.concat(centrals);
   const eocd = Buffer.alloc(22);
   eocd.writeUInt32LE(0x06054b50, 0);
-  eocd.writeUInt16LE(entries.length, 8);
-  eocd.writeUInt16LE(entries.length, 10);
-  eocd.writeUInt32LE(directory.byteLength, 12);
+  const count = layout.declaredEntries ?? entries.length;
+  const comment = layout.comment ?? Buffer.alloc(0);
+  eocd.writeUInt16LE(count, 8);
+  eocd.writeUInt16LE(count, 10);
+  eocd.writeUInt32LE(directory.byteLength + (layout.directorySizeDelta ?? 0), 12);
   eocd.writeUInt32LE(offset, 16);
-  return new Uint8Array(Buffer.concat([...locals, directory, eocd]));
+  eocd.writeUInt16LE(comment.byteLength, 20);
+  const gap = Buffer.alloc(layout.gapBeforeEocd ?? 0);
+  return new Uint8Array(Buffer.concat([...locals, directory, gap, eocd, comment]));
 }
