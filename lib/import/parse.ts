@@ -6,10 +6,11 @@ import { assertZipInflatesWithin } from "./zip";
 
 /**
  * A statement sheet is small; refuse archives that would inflate beyond this.
- * exceljs expands every part into objects several times the XML size, so the
- * limit stays well below what one request can afford in memory.
+ * exceljs turns every cell into objects before we can count rows: ~20 MB of
+ * sheet XML measured ~360 MB of heap. A 5,000-row statement inflates to well
+ * under 2 MB, so 6 MB leaves room for styles and long descriptions.
  */
-export const MAX_XLSX_UNCOMPRESSED_BYTES = 20 * 1024 * 1024;
+export const MAX_XLSX_UNCOMPRESSED_BYTES = 6 * 1024 * 1024;
 /** Columns read per row; statements have a handful, a far-away stray cell must not widen every row. */
 export const MAX_XLSX_COLUMNS = 50;
 /** Rows above the header (titles, account info) plus a little slack. */

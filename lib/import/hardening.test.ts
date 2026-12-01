@@ -1,11 +1,16 @@
 import ExcelJS from "exceljs";
-import JSZip from "jszip";
+import { createRequire } from "node:module";
 import { deflateRawSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { decodeCsv } from "./decode";
 import { MAX_XLSX_COLUMNS, MAX_XLSX_UNCOMPRESSED_BYTES, parseXlsxStatement } from "./parse";
 import { StatementFormatError, normaliseCategory, readStatement, truncate } from "./table";
 import { MAX_ZIP_ENTRIES, assertZipInflatesWithin } from "./zip";
+
+// The JSZip copy exceljs itself loads, even if a different version is ever nested under it.
+// The guard in zip.ts mirrors JSZip 3.10.x parsing rules; this differential test keeps it honest.
+const fromExcelJs = createRequire(createRequire(import.meta.url).resolve("exceljs"));
+const JSZip = fromExcelJs("jszip") as typeof import("jszip");
 
 async function xlsx(build: (sheet: ExcelJS.Worksheet) => void): Promise<Uint8Array> {
   const wb = new ExcelJS.Workbook();
@@ -34,6 +39,17 @@ describe("xlsx limits", () => {
     const parsed = await parseXlsxStatement(file);
     expect(parsed.rows).toHaveLength(1);
     expect(MAX_XLSX_COLUMNS).toBeLessThan(16384);
+  });
+
+  it("fits a full-size realistic statement (5,000 rows) within the inflate budget", async () => {
+    const file = await xlsx((sheet) => {
+      sheet.addRow(["利用日", "利用店名", "利用金額", "カテゴリ", "支払区分", "備考"]);
+      for (let i = 0; i < 5000; i++) {
+        sheet.addRow([new Date(Date.UTC(2024, i % 12, (i % 28) + 1)), `ショップ${i} オンラインストア 東京都渋谷区`, 1000 + i, "物品/EC", "1回払い", `注文番号 ${100000 + i}`]);
+      }
+    });
+    expect(assertZipInflatesWithin(file, MAX_XLSX_UNCOMPRESSED_BYTES)).toBeLessThan(MAX_XLSX_UNCOMPRESSED_BYTES / 2);
+    expect((await parseXlsxStatement(file)).rows).toHaveLength(5000);
   });
 
   it("measures the real inflated size of a genuine workbook", async () => {

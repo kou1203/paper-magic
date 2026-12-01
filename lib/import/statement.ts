@@ -59,7 +59,6 @@ async function readUpload(supabase: Supabase, upload: UploadToProcess): Promise<
  * are skipped and summarised on the upload; a file with no usable lines fails.
  */
 export async function importStatement(supabase: Supabase, upload: UploadToProcess): Promise<void> {
-
   let parsed: ParsedStatement;
   try {
     parsed = await readUpload(supabase, upload);
