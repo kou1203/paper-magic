@@ -16,12 +16,17 @@ async function setUploadResult(
   uploadId: string,
   values: Pick<TablesInsert<"uploads">, "status" | "row_count" | "skipped_count" | "error_message">,
 ): Promise<void> {
-  const { error } = await supabase
+  const { data, error } = await supabase
     .from("uploads")
     .update({ ...values, error_message: values.error_message ? truncate(values.error_message, 2000) : null })
     .eq("id", uploadId)
-    .eq("status", "processing");
+    .eq("status", "processing")
+    .select("id");
   if (error) throw new Error(`アップロードの状態を更新できませんでした: ${error.message}`);
+  if (data?.length === 0) {
+    // Already closed out, e.g. marked failed by the stale sweep while this import ran long.
+    console.error("importReceipt: upload was no longer processing; result not recorded", { uploadId, values });
+  }
 }
 
 const markFailed = (supabase: Supabase, uploadId: string, message: string) =>

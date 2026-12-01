@@ -124,6 +124,9 @@ describe("verifyReceipt (検算)", () => {
     expect(future.confidence.date).toBe("low");
     expect(verifyReceipt({ ...cafe(), date: "1994-02-09" }, today).confidence.date).toBe("low");
     expect(verifyReceipt(cafe(), today).confidence.date).toBe("high");
+    // 08:30 in Japan is still the previous day in UTC: a receipt from today is not "future".
+    const earlyMorningJst = new Date("2026-12-01T23:30:00Z"); // 2026-12-02 08:30 JST
+    expect(verifyReceipt({ ...cafe(), date: "2026-12-02" }, earlyMorningJst).confidence.date).toBe("high");
   });
 
   it("works out tax-exclusive receipts when the model could not tell", () => {

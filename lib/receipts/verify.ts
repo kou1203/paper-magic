@@ -6,6 +6,8 @@ export type CheckName = "line_amounts" | "items_sum" | "total" | "amount" | "dat
 export const MAX_RECEIPT_TOTAL_JPY = 10_000_000;
 /** Dates before this are flagged (a misread year or era). */
 const EARLIEST_DATE = "2000-01-01";
+/** YYYY-MM-DD in Japan time ("sv-SE" formats dates that way). */
+const JAPAN_DATE = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Tokyo" });
 
 export type Check = {
   name: CheckName;
@@ -123,7 +125,8 @@ export function verifyReceipt(receipt: Receipt, today: Date = new Date()): Verif
 
   if (isValidDate(receipt.date)) {
     const tooOld = receipt.date < EARLIEST_DATE;
-    const future = receipt.date > today.toISOString().slice(0, 10);
+    // Receipts carry Japanese local dates: compare with today's date in Japan, not UTC.
+    const future = receipt.date > JAPAN_DATE.format(today);
     add(
       "date",
       !tooOld && !future,
