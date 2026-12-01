@@ -5,6 +5,26 @@ export type ReceiptMediaType = "image/jpeg" | "image/png" | "application/pdf";
 /** The Claude API accepts images up to 5 MB each. */
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 
+/**
+ * Pages read from one PDF. Each page costs thousands of input tokens; a
+ * receipt PDF has one or a few, so anything longer is refused before the API.
+ */
+export const MAX_PDF_PAGES = 10;
+
+/**
+ * Page count of a PDF, estimated without a parser: the larger of the page
+ * objects found (`/Type /Page`) and the page-tree counts (`/Count N`). Page
+ * objects inside compressed object streams are invisible here, so this can
+ * undercount; the API's own page limit still applies.
+ */
+export function estimatePdfPages(bytes: Uint8Array): number {
+  const text = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("latin1");
+  const pageObjects = text.match(/\/Type\s*\/Page(?![A-Za-z])/g)?.length ?? 0;
+  let treeCount = 0;
+  for (const match of text.matchAll(/\/Count\s+(\d{1,7})/g)) treeCount = Math.max(treeCount, Number(match[1]));
+  return Math.max(pageObjects, treeCount);
+}
+
 function startsWith(bytes: Uint8Array, signature: number[]): boolean {
   return signature.every((byte, i) => bytes[i] === byte);
 }
@@ -28,6 +48,9 @@ export function detectReceiptMediaType(bytes: Uint8Array, kind: "pdf" | "image")
   }
   if (mediaType !== "application/pdf" && bytes.byteLength > MAX_IMAGE_BYTES) {
     throw new ReceiptFileError("画像が大きすぎます（5MBまで）。解像度を下げて保存し直してください。");
+  }
+  if (mediaType === "application/pdf" && estimatePdfPages(bytes) > MAX_PDF_PAGES) {
+    throw new ReceiptFileError(`PDFのページ数が多すぎます（${MAX_PDF_PAGES}ページまで）。レシートのページだけを保存し直してください。`);
   }
   return mediaType;
 }

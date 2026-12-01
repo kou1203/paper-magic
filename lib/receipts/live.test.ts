@@ -32,12 +32,12 @@ describe.skipIf(!LIVE)("receipt reading against src/receipts (live API)", () => 
   it.concurrent.each(EXPECTED)(
     "$file",
     async ({ file, date, store, total }) => {
-      const { createReceiptReader, RECEIPT_MODEL } = await import("./read");
+      const { createReceiptReader } = await import("./read");
       const bytes = new Uint8Array(readFileSync(new URL(`../../src/receipts/${file}`, import.meta.url)));
-      const extraction = await createReceiptReader()({ bytes, mediaType: detectReceiptMediaType(bytes, "image") });
+      const { extraction, model } = await createReceiptReader()({ bytes, mediaType: detectReceiptMediaType(bytes, "image") });
 
       expect(extraction.receipts).toHaveLength(1);
-      const mapped = mapReceipt(extraction.receipts[0], 0, RECEIPT_MODEL);
+      const mapped = mapReceipt(extraction.receipts[0], 0, model);
       if (!mapped.ok) throw new Error(mapped.reason);
       const { expense } = mapped;
       console.log(

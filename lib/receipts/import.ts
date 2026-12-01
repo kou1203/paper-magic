@@ -5,7 +5,7 @@ import type { Database, TablesInsert } from "@/lib/supabase/database.types";
 import type { UploadToProcess } from "@/lib/uploads/processing";
 import { ReceiptFileError, detectReceiptMediaType } from "./file";
 import { asJson, mapReceipt } from "./map";
-import { RECEIPT_MODEL, ReceiptReadError, ReceiptReadUnavailableError, createReceiptReader, type ReceiptReader } from "./read";
+import { ReceiptReadError, ReceiptReadUnavailableError, createReceiptReader, type ReceiptReader } from "./read";
 
 type Supabase = SupabaseClient<Database>;
 
@@ -61,9 +61,9 @@ export async function importReceipt(
     return;
   }
 
-  let extraction;
+  let extraction, model;
   try {
-    extraction = await readReceipt({ bytes, mediaType: detectReceiptMediaType(bytes, upload.kind) });
+    ({ extraction, model } = await readReceipt({ bytes, mediaType: detectReceiptMediaType(bytes, upload.kind) }));
   } catch (error) {
     if (error instanceof ReceiptFileError || error instanceof ReceiptReadError || error instanceof ReceiptReadUnavailableError) {
       if (error.cause) console.error("importReceipt: read failed", error.cause);
@@ -80,11 +80,13 @@ export async function importReceipt(
   }
 
   const categoryIds = await loadCategoryIds(supabase);
+  const miscId = categoryIds.get("misc");
+  if (miscId === undefined) throw new Error("勘定科目「雑費」(misc) が見つかりません。");
   const fileHash = createHash("sha256").update(bytes).digest("hex");
   const records: TablesInsert<"expenses">[] = [];
   const skipped: string[] = [];
   extraction.receipts.forEach((receipt, index) => {
-    const mapped = mapReceipt(receipt, index, RECEIPT_MODEL);
+    const mapped = mapReceipt(receipt, index, model);
     if (!mapped.ok) {
       skipped.push(extraction.receipts.length > 1 ? `${index + 1}枚目: ${mapped.reason}` : mapped.reason);
       return;
@@ -97,7 +99,7 @@ export async function importReceipt(
       vendor: expense.vendor,
       description: expense.description,
       amount_jpy: expense.amount_jpy,
-      category_id: categoryIds.get(expense.account_category) ?? categoryIds.get("misc")!,
+      category_id: categoryIds.get(expense.account_category) ?? miscId,
       source: "receipt",
       status: "pending_review",
       tax_type: expense.tax_type,

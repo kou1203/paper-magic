@@ -1,6 +1,9 @@
+import { MAX_AMOUNT_JPY } from "@/lib/expenses/validation";
 import type { Database, Json } from "@/lib/supabase/database.types";
 import type { Receipt } from "./schema";
-import { INVOICE_NUMBER, isValidDate, verifyReceipt, type Check } from "./verify";
+import { isValidDate, normaliseInvoiceNumber, verifyReceipt, type Check } from "./verify";
+
+const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 type TaxType = Database["public"]["Enums"]["tax_type"];
 
@@ -66,9 +69,10 @@ export function mapReceipt(receipt: Receipt, indexInFile: number, model: string)
   if (!isValidDate(receipt.date)) return { ok: false, reason: "日付を読み取れませんでした" };
   if (receipt.total_jpy === null) return { ok: false, reason: "合計金額を読み取れませんでした" };
   if (receipt.total_jpy === 0) return { ok: false, reason: "合計金額が0円です" };
+  // Same bound as manual entry; also keeps the value inside the integer column.
+  if (Math.abs(receipt.total_jpy) > MAX_AMOUNT_JPY) return { ok: false, reason: "合計金額が大きすぎます" };
 
   const verification = verifyReceipt(receipt);
-  const invoice = receipt.invoice_number?.replace(/\s/g, "") ?? null;
   const store = receipt.store_name?.trim() || null;
 
   return {
@@ -80,10 +84,10 @@ export function mapReceipt(receipt: Receipt, indexInFile: number, model: string)
       amount_jpy: receipt.total_jpy,
       account_category: receipt.account_category,
       tax_type: taxTypeOf(receipt),
-      invoice_number: invoice && INVOICE_NUMBER.test(invoice) ? invoice : null,
+      invoice_number: receipt.invoice_number === null ? null : normaliseInvoiceNumber(receipt.invoice_number),
       confidence: verification.confidence,
       receipt_data: {
-        time: receipt.time,
+        time: receipt.time !== null && TIME.test(receipt.time) ? receipt.time : null,
         store_name: store,
         line_items: receipt.line_items,
         subtotal_jpy: receipt.subtotal_jpy,

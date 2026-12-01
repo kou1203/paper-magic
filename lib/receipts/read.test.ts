@@ -4,7 +4,9 @@ import { cafe } from "./__fixtures__/receipts";
 
 vi.mock("server-only", () => ({}));
 
-const { RECEIPT_MODEL, ReceiptReadError, ReceiptReadUnavailableError, createReceiptReader } = await import("./read");
+const { READ_DEADLINE_MS, RECEIPT_MODEL, ReceiptReadError, ReceiptReadUnavailableError, createReceiptReader } = await import(
+  "./read"
+);
 
 type Params = Record<string, unknown> & { messages: { content: { type: string; source?: Record<string, unknown> }[] }[] };
 
@@ -30,9 +32,13 @@ const pdf = new TextEncoder().encode("%PDF-1.7 ...");
 describe("createReceiptReader", () => {
   it("sends the image with the receipt model, structured output and refusal fallback", async () => {
     const extraction = { receipts: [cafe()], unreadable_reason: null };
-    const { client, calls } = fakeClient(() => ({ stop_reason: "end_turn", parsed_output: extraction }));
+    // A refusal fallback can answer with another model: the result reports the model that did.
+    const { client, calls } = fakeClient(() => ({ stop_reason: "end_turn", parsed_output: extraction, model: "claude-opus-4-8" }));
 
-    await expect(createReceiptReader(client)({ bytes: jpeg, mediaType: "image/jpeg" })).resolves.toEqual(extraction);
+    await expect(createReceiptReader(client)({ bytes: jpeg, mediaType: "image/jpeg" })).resolves.toEqual({
+      extraction,
+      model: "claude-opus-4-8",
+    });
 
     const params = calls[0];
     expect(params).toMatchObject({
@@ -107,5 +113,39 @@ describe("createReceiptReader", () => {
     await expect(createReceiptReader(unauthorized.client)({ bytes: jpeg, mediaType: "image/jpeg" })).rejects.toBeInstanceOf(
       Anthropic.AuthenticationError,
     );
+  });
+
+  it("treats output that fails schema validation as unreadable", async () => {
+    const invalid = fakeClient(() => {
+      throw new Anthropic.AnthropicError("Failed to parse structured output");
+    });
+    await expect(createReceiptReader(invalid.client)({ bytes: jpeg, mediaType: "image/jpeg" })).rejects.toBeInstanceOf(
+      ReceiptReadError,
+    );
+  });
+
+  it("gives up at the overall deadline, so the upload can still be marked failed in time", async () => {
+    // The SDK turns an aborted signal into APIUserAbortError; emulate a request that never answers.
+    let signal: AbortSignal | undefined;
+    const hanging = {
+      beta: {
+        messages: {
+          parse: (_params: unknown, options: { signal: AbortSignal }) => {
+            signal = options.signal;
+            return new Promise((_, reject) =>
+              options.signal.addEventListener("abort", () => reject(new Anthropic.APIUserAbortError())),
+            );
+          },
+        },
+      },
+    } as unknown as Anthropic;
+
+    const started = Date.now();
+    await expect(createReceiptReader(hanging, 50)({ bytes: jpeg, mediaType: "image/jpeg" })).rejects.toBeInstanceOf(
+      ReceiptReadUnavailableError,
+    );
+    expect(signal?.aborted).toBe(true);
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(READ_DEADLINE_MS).toBeLessThan(300_000); // the upload page's maxDuration
   });
 });

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { cafe, drugstore, supermarket } from "./__fixtures__/receipts";
 import { mapReceipt } from "./map";
-import { isValidDate, verifyReceipt } from "./verify";
+import { isValidDate, normaliseInvoiceNumber, verifyReceipt } from "./verify";
 
 const failed = (receipt: ReturnType<typeof cafe>) =>
   verifyReceipt(receipt)
@@ -96,6 +96,53 @@ describe("verifyReceipt (検算)", () => {
     expect(isValidDate("2023-02-29")).toBe(false);
     expect(isValidDate("2024/02/09")).toBe(false);
     expect(isValidDate(null)).toBe(false);
+  });
+
+  it("flags totals that are negative or implausibly large", () => {
+    const refund = cafe();
+    refund.line_items = [{ name: "返品", quantity: null, unit_price_jpy: null, amount_jpy: -1650, tax_rate: "10" }];
+    refund.subtotal_jpy = -1650;
+    refund.total_jpy = -1650;
+    refund.tax_breakdown = [];
+    refund.tendered_jpy = null;
+    refund.change_jpy = null;
+    expect(failed(refund)).toEqual(["amount"]);
+    expect(verifyReceipt(refund).confidence.total).toBe("low");
+
+    const huge = cafe();
+    huge.line_items = [{ name: "x", quantity: null, unit_price_jpy: null, amount_jpy: 16_500_000, tax_rate: "10" }];
+    huge.subtotal_jpy = huge.total_jpy = 16_500_000;
+    huge.tax_breakdown = [];
+    huge.tendered_jpy = huge.change_jpy = null;
+    expect(failed(huge)).toEqual(["amount"]);
+  });
+
+  it("flags dates in the future or before 2000 (a misread year or era)", () => {
+    const today = new Date("2026-12-01T00:00:00Z");
+    const future = verifyReceipt({ ...cafe(), date: "2027-01-05" }, today);
+    expect(future.checks.find((check) => check.name === "date")).toMatchObject({ ok: false });
+    expect(future.confidence.date).toBe("low");
+    expect(verifyReceipt({ ...cafe(), date: "1994-02-09" }, today).confidence.date).toBe("low");
+    expect(verifyReceipt(cafe(), today).confidence.date).toBe("high");
+  });
+
+  it("works out tax-exclusive receipts when the model could not tell", () => {
+    const receipt = cafe();
+    receipt.line_items = [{ name: "部品", quantity: null, unit_price_jpy: null, amount_jpy: 1000, tax_rate: "10" }];
+    receipt.subtotal_jpy = 1000;
+    receipt.tax_included = null;
+    receipt.tax_breakdown = [{ rate: "10", taxable_amount_jpy: 1000, tax_jpy: 100 }];
+    receipt.total_jpy = 1100;
+    receipt.tendered_jpy = 1100;
+    receipt.change_jpy = 0;
+    expect(failed(receipt)).toEqual([]);
+  });
+
+  it("accepts registration numbers printed with full-width characters, spaces or hyphens", () => {
+    expect(normaliseInvoiceNumber("Ｔ５０００ ０１２０-３４８７１")).toBe("T5000012034871");
+    expect(normaliseInvoiceNumber("t5000012034871")).toBe("T5000012034871");
+    expect(normaliseInvoiceNumber("T500001203487")).toBeNull();
+    expect(verifyReceipt({ ...cafe(), invoice_number: "Ｔ５０００ ０１２０-３４８７１" }).confidence.invoice_number).toBe("high");
   });
 });
 

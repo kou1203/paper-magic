@@ -13,7 +13,16 @@ export class ReceiptReadError extends Error {}
 export class ReceiptReadUnavailableError extends Error {}
 
 export type ReceiptFile = { bytes: Uint8Array; mediaType: ReceiptMediaType };
-export type ReceiptReader = (file: ReceiptFile) => Promise<ReceiptExtraction>;
+/** `model` is the one that answered: a refusal fallback can serve the request with another model. */
+export type ReceiptReadResult = { extraction: ReceiptExtraction; model: string };
+export type ReceiptReader = (file: ReceiptFile) => Promise<ReceiptReadResult>;
+
+/**
+ * Hard deadline for reading one file, retries included. Must stay below the
+ * upload page's maxDuration (300 s) so the importer can still record a failure
+ * before the platform stops the function.
+ */
+export const READ_DEADLINE_MS = 240_000;
 
 const SYSTEM_PROMPT = `You read Japanese receipts (領収書・レシート) for a sole proprietor's expense records. Transcribe what is printed; the results are checked arithmetically afterwards and reviewed by a person.
 
@@ -25,7 +34,8 @@ How these receipts are laid out:
 
 Rules:
 - Copy every number exactly as printed. Never change or invent a number to make the arithmetic work; if the printed numbers really do not add up, report them as printed and lower your confidence.
-- Use null for anything not printed or not legible. Dates are YYYY-MM-DD and times HH:MM.
+- Use null for anything not printed or not legible. Dates are YYYY-MM-DD and times HH:MM. Convert Japanese era years (令和N年 = 2018+N, e.g. 令和6年 = 2024) and two-digit years (24/05/14 = 2024-05-14).
+- line_items are the lines above 小計, including discounts printed among them (as negative amounts). total_jpy is the amount printed as 合計; discounts or points applied after 小計 are not line items.
 - invoice_number is the 登録番号 (T followed by 13 digits), copied character for character.
 - payment_method comes from lines such as お支払(現金) → cash, クレジット → credit_card, 電子マネー/交通系IC → electronic_money, QR決済/PayPay → qr_code.
 - account_category: pick the closest code. travel (旅費交通費: taxi, train, hotel, fuel), meeting (会議費: cafe, light meals with a client), entertainment (接待交際費: drinks or dinner with clients), supplies (消耗品費: stationery, daily goods, small devices under ¥100,000), books (新聞図書費: books, magazines), communication (通信費), utilities (水道光熱費), insurance (損害保険料), rent (地代家賃), fees (支払手数料), outsourcing (外注費), misc (雑費) when nothing else fits. Groceries from a supermarket are usually misc unless they are clearly for business.
@@ -43,11 +53,13 @@ function fileBlock(file: ReceiptFile): Anthropic.Beta.BetaContentBlockParam {
  * Creates a reader that sends one receipt file (image or PDF) to Claude and
  * returns the structured result. The API key is read from ANTHROPIC_API_KEY on
  * the server only. Rate limits, overload and network errors are retried by the
- * SDK (with backoff); what still fails is reported as ReceiptReadUnavailableError.
+ * SDK (with backoff) until READ_DEADLINE_MS; what still fails is reported as
+ * ReceiptReadUnavailableError.
  */
-export function createReceiptReader(client?: Anthropic): ReceiptReader {
+export function createReceiptReader(client?: Anthropic, deadlineMs: number = READ_DEADLINE_MS): ReceiptReader {
   return async (file) => {
-    const anthropic = client ?? new Anthropic({ maxRetries: 4, timeout: 180_000 });
+    // Per attempt 90 s × up to 3 attempts, all cut off by the overall deadline below.
+    const anthropic = client ?? new Anthropic({ maxRetries: 2, timeout: 90_000 });
     let response;
     try {
       response = await anthropic.beta.messages.parse({
@@ -64,12 +76,13 @@ export function createReceiptReader(client?: Anthropic): ReceiptReader {
             content: [fileBlock(file), { type: "text", text: "このファイルのレシートを読み取ってください。" }],
           },
         ],
-      });
+      }, { signal: AbortSignal.timeout(deadlineMs) });
     } catch (error) {
       if (
         error instanceof Anthropic.RateLimitError ||
         error instanceof Anthropic.InternalServerError ||
-        error instanceof Anthropic.APIConnectionError
+        error instanceof Anthropic.APIConnectionError || // includes APIConnectionTimeoutError
+        error instanceof Anthropic.APIUserAbortError // the overall deadline
       ) {
         throw new ReceiptReadUnavailableError("読み取りサービスが混み合っています。時間をおいてもう一度アップロードしてください。", {
           cause: error,
@@ -81,6 +94,10 @@ export function createReceiptReader(client?: Anthropic): ReceiptReader {
           cause: error,
         });
       }
+      if (error instanceof Anthropic.AnthropicError && !(error instanceof Anthropic.APIError)) {
+        // Raised by parse() when the output does not match the schema.
+        throw new ReceiptReadError("読み取り結果を解釈できませんでした。もう一度アップロードしてください。", { cause: error });
+      }
       throw error;
     }
 
@@ -90,6 +107,6 @@ export function createReceiptReader(client?: Anthropic): ReceiptReader {
     if (response.stop_reason === "max_tokens" || !response.parsed_output) {
       throw new ReceiptReadError("読み取り結果を解釈できませんでした。もう一度アップロードしてください。");
     }
-    return response.parsed_output;
+    return { extraction: response.parsed_output, model: response.model };
   };
 }

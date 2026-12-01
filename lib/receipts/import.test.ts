@@ -64,7 +64,8 @@ const upload = (bytes: Uint8Array, kind: "image" | "pdf" = "image") => ({
   byte_size: bytes.byteLength,
 });
 
-const reader = (extraction: ReceiptExtraction) => vi.fn(async () => extraction);
+const MODEL = "claude-opus-5-5";
+const reader = (extraction: ReceiptExtraction, model = MODEL) => vi.fn(async () => ({ extraction, model }));
 
 describe("importReceipt", () => {
   it("saves one pending_review expense per receipt and marks the upload needs_review", async () => {
@@ -88,7 +89,7 @@ describe("importReceipt", () => {
       invoice_number: "T5000012034871",
     });
     expect(row.dedupe_key).toMatch(/^rcpt:[0-9a-f]{64}:0$/);
-    expect(row.receipt_data).toMatchObject({ tendered_jpy: 2000, change_jpy: 350, needs_attention: false });
+    expect(row.receipt_data).toMatchObject({ tendered_jpy: 2000, change_jpy: 350, needs_attention: false, model: MODEL });
     expect(calls.uploadUpdates).toEqual([{ status: "needs_review", row_count: 1, skipped_count: 0, error_message: null }]);
   });
 

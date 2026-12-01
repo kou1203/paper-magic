@@ -1,6 +1,11 @@
 import type { Confidence, ConfidenceField, Receipt } from "./schema";
 
-export type CheckName = "line_amounts" | "items_sum" | "total" | "tax_breakdown" | "change";
+export type CheckName = "line_amounts" | "items_sum" | "total" | "amount" | "date" | "tax_breakdown" | "change";
+
+/** Totals above this are flagged for a closer look (a misread digit is likelier than a ¥10M receipt). */
+export const MAX_RECEIPT_TOTAL_JPY = 10_000_000;
+/** Dates before this are flagged (a misread year or era). */
+const EARLIEST_DATE = "2000-01-01";
 
 export type Check = {
   name: CheckName;
@@ -17,8 +22,17 @@ export type Verification = {
   needsAttention: boolean;
 };
 
-export const INVOICE_NUMBER = /^T\d{13}$/;
+const INVOICE_NUMBER = /^T\d{13}$/;
 const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/**
+ * 登録番号 in canonical form (T + 13 digits), tolerating full-width characters,
+ * spaces and hyphens as printed; null if it is not one.
+ */
+export function normaliseInvoiceNumber(value: string): string | null {
+  const compact = value.normalize("NFKC").replace(/[\s\-‐−ー]/g, "").toUpperCase();
+  return INVOICE_NUMBER.test(compact) ? compact : null;
+}
 
 const yen = (n: number) => `¥${n.toLocaleString("ja-JP")}`;
 const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
@@ -50,7 +64,7 @@ function taxPlausible(taxable: number, tax: number, rate: number, included: bool
  *
  * Fields in a failed check drop to "low" confidence, so the review screen marks them 要確認.
  */
-export function verifyReceipt(receipt: Receipt): Verification {
+export function verifyReceipt(receipt: Receipt, today: Date = new Date()): Verification {
   const checks: Check[] = [];
   const confidence = { ...receipt.confidence };
   const lower = (...fields: ConfidenceField[]) => {
@@ -88,16 +102,37 @@ export function verifyReceipt(receipt: Receipt): Verification {
   }
 
   const taxTotal = sum(receipt.tax_breakdown.map((line) => line.tax_jpy));
+  // When the model could not tell 内税 from 外税, take whichever the printed numbers satisfy (内税 if neither).
+  const isIncluded =
+    included ?? !(subtotal !== null && total !== null && subtotal !== total && subtotal + taxTotal === total);
   if (subtotal !== null && total !== null) {
-    const inclusiveOk = subtotal === total;
-    const exclusiveOk = subtotal + taxTotal === total;
-    const ok = included === true ? inclusiveOk : included === false ? exclusiveOk : inclusiveOk || exclusiveOk;
-    const expected = included === false ? `小計 ${yen(subtotal)} + 消費税 ${yen(taxTotal)}` : `小計 ${yen(subtotal)}`;
+    const ok = isIncluded ? subtotal === total : subtotal + taxTotal === total;
+    const expected = isIncluded ? `小計 ${yen(subtotal)}` : `小計 ${yen(subtotal)} + 消費税 ${yen(taxTotal)}`;
     add("total", ok, ok ? `合計 ${yen(total)} = ${expected}` : `合計 ${yen(total)} ≠ ${expected}`, ["subtotal", "total"]);
   }
 
+  if (total !== null) {
+    const ok = total > 0 && total <= MAX_RECEIPT_TOTAL_JPY;
+    add(
+      "amount",
+      ok,
+      ok ? "合計金額は妥当な範囲" : total <= 0 ? `合計 ${yen(total)} が0円以下です（返品・値引きの読み違いの可能性）` : `合計 ${yen(total)} が大きすぎます`,
+      ["total"],
+    );
+  }
+
+  if (isValidDate(receipt.date)) {
+    const tooOld = receipt.date < EARLIEST_DATE;
+    const future = receipt.date > today.toISOString().slice(0, 10);
+    add(
+      "date",
+      !tooOld && !future,
+      future ? `日付 ${receipt.date} が未来の日付です` : tooOld ? `日付 ${receipt.date} が古すぎます` : "日付は妥当な範囲",
+      ["date"],
+    );
+  }
+
   if (receipt.tax_breakdown.length > 0) {
-    const isIncluded = included !== false;
     const implausible = receipt.tax_breakdown.filter(
       (line) => !taxPlausible(line.taxable_amount_jpy, line.tax_jpy, Number(line.rate), isIncluded),
     );
@@ -129,7 +164,7 @@ export function verifyReceipt(receipt: Receipt): Verification {
   if (!isValidDate(receipt.date)) lower("date");
   if (!receipt.store_name?.trim()) lower("store_name");
   if (total === null) lower("total");
-  if (receipt.invoice_number !== null && !INVOICE_NUMBER.test(receipt.invoice_number)) lower("invoice_number");
+  if (receipt.invoice_number !== null && normaliseInvoiceNumber(receipt.invoice_number) === null) lower("invoice_number");
 
   const needsAttention = checks.some((check) => !check.ok) || Object.values(confidence).includes("low");
   return { checks, confidence, needsAttention };
