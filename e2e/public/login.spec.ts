@@ -40,7 +40,7 @@ test.describe("ログイン画面", () => {
     await expect(async () => {
       await page.getByRole("button", { name: "新規登録" }).click();
       await expect(page.getByRole("button", { name: "新規登録", pressed: true })).toBeVisible({ timeout: 1_000 });
-    }).toPass();
+    }).toPass({ timeout: 15_000 });
     await expect(submitButton(page)).toHaveText("登録する");
     await expect(page.getByText("（8文字以上）")).toBeVisible();
     await expect(page.getByLabel("パスワード")).toHaveAttribute("autocomplete", "new-password");

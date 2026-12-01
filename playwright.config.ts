@@ -7,7 +7,7 @@ import { AUTH_STATE_PATH } from "./e2e/support/test-user";
 // `true` = development mode, the same files `next dev` reads (never .env.production*).
 loadEnvConfig(process.cwd(), true);
 
-const PORT = Number(process.env.E2E_PORT ?? 3100);
+const PORT = Number(process.env.E2E_PORT || 3100);
 if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) {
   throw new Error(`E2E_PORT must be a port number, got "${process.env.E2E_PORT}"`);
 }
