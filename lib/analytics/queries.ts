@@ -32,6 +32,7 @@ export const resolveDashboardMonth = cache(async (requested: string | string[] |
     .limit(1)
     .maybeSingle();
   const latest = data?.month?.slice(0, 7);
+  // Already request-time: createClient() awaited connection().
   return isYearMonth(latest) ? latest : yearMonthOf(new Date());
 });
 

@@ -140,8 +140,10 @@ export function UploadPanel() {
             const result = await completeUpload({ uploadId: target.uploadId, uploaded: !error });
             if (!result.ok) {
               update(key, { status: "error", message: result.error });
-            } else if (error || result.status === "failed") {
+            } else if (error) {
               update(key, { status: "error", message: "ファイルを保存できませんでした" });
+            } else if (result.status === "failed") {
+              update(key, { status: "error", message: result.message ?? "取り込みに失敗しました" });
             } else {
               update(key, { status: result.status === "processing" ? "processing" : "done" });
             }

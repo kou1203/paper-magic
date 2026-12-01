@@ -1,6 +1,7 @@
 import "server-only";
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
+import { connection } from "next/server";
 import type { Database } from "./database.types";
 import { getSupabaseEnv } from "./env";
 
@@ -9,6 +10,10 @@ import { getSupabaseEnv } from "./env";
  * Create one per request; never share it between requests.
  */
 export async function createClient() {
+  // The auth client starts loading the session (and reads Date.now()) as soon
+  // as it is created, so it must only ever run at request time, never while
+  // Next.js prerenders (Cache Components).
+  await connection();
   const cookieStore = await cookies();
   const { url, publishableKey } = getSupabaseEnv();
 

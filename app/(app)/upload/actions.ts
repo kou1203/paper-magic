@@ -95,9 +95,11 @@ const completeInput = z.object({
   uploaded: z.boolean(),
 });
 
-export type CompleteResult = { ok: true; status: UploadStatus } | { ok: false; error: string };
+export type CompleteResult =
+  | { ok: true; status: UploadStatus; /** Why it failed, when status is failed. */ message?: string }
+  | { ok: false; error: string };
 
-const UPLOAD_COLUMNS = "id, kind, storage_path, file_name, status, processing_started_at, byte_size";
+const UPLOAD_COLUMNS = "id, user_id, kind, storage_path, file_name, status, processing_started_at, byte_size";
 
 /**
  * Step 2 of an upload: called after the browser has sent the file.
@@ -194,14 +196,21 @@ export async function completeUpload(input: unknown): Promise<CompleteResult> {
     await startProcessing(supabase, claimed);
   } catch (cause) {
     console.error("completeUpload: processing failed", cause);
+    // Only if the importer did not already record its own reason.
     await supabase
       .from("uploads")
-      .update({ status: "failed", error_message: "取り込み処理を開始できませんでした。" })
+      .update({ status: "failed", error_message: "取り込み処理でエラーが発生しました。" })
       .eq("id", uploadId)
       .eq("status", "processing");
-    return { ok: true, status: "failed" };
   }
 
-  const { data: after } = await supabase.from("uploads").select("status").eq("id", uploadId).single();
-  return { ok: true, status: after?.status ?? "processing" };
+  const { data: after } = await supabase
+    .from("uploads")
+    .select("status, error_message")
+    .eq("id", uploadId)
+    .single();
+  const status = after?.status ?? "processing";
+  return status === "failed"
+    ? { ok: true, status, message: after?.error_message ?? undefined }
+    : { ok: true, status };
 }

@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { connection } from "next/server";
 import { Suspense, type ReactNode } from "react";
 import { CategoryBars } from "@/components/charts/CategoryBars";
 import { MonthlyTrendChart } from "@/components/charts/MonthlyTrendChart";
@@ -165,6 +166,8 @@ function RecentUploads({ uploads }: { uploads: DashboardData["recentUploads"] })
 
 async function DashboardContent({ searchParams }: { searchParams: SearchParams }) {
   const month = await readMonth(searchParams);
+  // Upload times are formatted relative to the current year: render per request.
+  await connection();
   const data = await getDashboardData(month);
   return (
     <>

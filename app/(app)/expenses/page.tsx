@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Form from "next/form";
 import Link from "next/link";
+import { connection } from "next/server";
 import { Suspense } from "react";
 import { PageBody, PageHeader } from "@/components/layout/PageHeader";
 import { buttonClassName } from "@/components/ui/Button";
@@ -25,7 +26,10 @@ export const metadata: Metadata = { title: "経費明細" };
 type SearchParams = PageProps<"/expenses">["searchParams"];
 
 async function readFilters(searchParams: SearchParams): Promise<ExpenseFilters> {
-  return parseExpenseFilters(await searchParams, new Date());
+  const params = await searchParams;
+  // "Today" decides the default month: render it per request (Cache Components).
+  await connection();
+  return parseExpenseFilters(params, new Date());
 }
 
 /** Today in Japan if it falls in the shown month, else the month's first day. */

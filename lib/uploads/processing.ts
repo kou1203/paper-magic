@@ -1,17 +1,20 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { importStatement } from "@/lib/import/statement";
 import type { Database, Tables } from "@/lib/supabase/database.types";
 
-export type UploadToProcess = Pick<Tables<"uploads">, "id" | "kind" | "storage_path" | "file_name">;
+export type UploadToProcess = Pick<
+  Tables<"uploads">,
+  "id" | "user_id" | "kind" | "storage_path" | "file_name" | "byte_size"
+>;
 
 /**
  * Hands a stored upload to the importer for its kind. Called once the original
  * file is confirmed to be in Storage.
  *
- * The importers themselves come in later tickets; until then the upload stays
- * in `processing`:
- * - csv / xlsx → KO-10 (parse rows, map categories, insert confirmed expenses)
- * - pdf / image → KO-11 (read the receipt with AI, insert pending_review expenses)
+ * - csv / xlsx → importStatement (parse rows, map categories, insert confirmed expenses)
+ * - pdf / image → KO-11 (read the receipt with AI, insert pending_review expenses);
+ *   until then these uploads stay in `processing`
  *
  * Each importer must move the upload to `completed`, `needs_review` or `failed`.
  * Importers must not trust the stored bytes: check the file signature (magic
@@ -19,14 +22,13 @@ export type UploadToProcess = Pick<Tables<"uploads">, "id" | "kind" | "storage_p
  * `50 4B 03 04` (xlsx).
  */
 export async function startProcessing(
-  _supabase: SupabaseClient<Database>,
+  supabase: SupabaseClient<Database>,
   upload: UploadToProcess,
 ): Promise<void> {
   switch (upload.kind) {
     case "csv":
     case "xlsx":
-      // KO-10: statement import.
-      return;
+      return importStatement(supabase, upload);
     case "pdf":
     case "image":
       // KO-11: receipt reading.
