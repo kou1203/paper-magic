@@ -114,9 +114,9 @@ export async function importStatement(supabase: Supabase, upload: UploadToProces
       // file again is safe, because saved lines are skipped by their keys.
       console.error("importStatement: chunk failed", error);
       const done = inserted > 0 ? `${inserted}件を保存した後に` : "";
-      // Lines of the chunks handled so far that were already imported before, plus the
-      // unreadable and deposit lines found while reading: what was skipped up to here.
-      const handled = Math.min(i + CHUNK, records.length);
+      // Lines before the failed chunk that were already imported earlier, plus the unreadable
+      // and deposit lines found while reading: what was skipped up to here.
+      const handled = i; // up to the chunk that failed, which was not saved and is not "skipped"
       const skipped = handled - inserted + parsed.errors.length + parsed.skippedDeposits;
       await markFailed(
         supabase,

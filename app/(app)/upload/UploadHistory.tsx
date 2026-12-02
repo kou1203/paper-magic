@@ -102,9 +102,13 @@ function HistoryItem({ row }: { row: HistoryRow }) {
         <span className="block truncate" title={row.file_name}>
           {row.file_name}
         </span>
-        {(row.status === "completed" || partial) && row.skipped_count > 0 ? (
+        {partial ? (
           <span className="num block text-xs text-muted">
-            {partial ? `保存済み ${row.row_count}件 ・ ` : ""}スキップ {row.skipped_count}件（取り込み済みの重複・読み取れない行）
+            保存済み {row.row_count}件{row.skipped_count > 0 ? ` ・ スキップ ${row.skipped_count}件` : ""}
+          </span>
+        ) : row.status === "completed" && row.skipped_count > 0 ? (
+          <span className="num block text-xs text-muted">
+            スキップ {row.skipped_count}件（取り込み済みの重複・読み取れない行）
           </span>
         ) : null}
         {/* Failure reasons, and notes about skipped lines on completed imports. */}

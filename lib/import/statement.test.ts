@@ -109,8 +109,8 @@ describe("importStatement", () => {
     });
     await importStatement(fake.client, upload(fake.byteSize));
     const failed = fake.calls.uploadUpdates.at(-1);
-    // 450 saved of the first 500: 50 were imported before. One unreadable row. The failing chunk counts as handled.
-    expect(failed).toMatchObject({ status: "failed", row_count: 450, skipped_count: 150 + 1 });
+    // 450 saved of the first 500: 50 were imported before. One unreadable row. The failed chunk is not "skipped".
+    expect(failed).toMatchObject({ status: "failed", row_count: 450, skipped_count: 50 + 1 });
     expect(String(failed?.error_message)).toContain("450件を保存した後に");
     expect(String(failed?.error_message)).toContain("読み取れなかった行: 602行目: 日付を読み取れません");
   });
