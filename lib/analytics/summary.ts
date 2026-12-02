@@ -9,10 +9,15 @@ export function changeRatio(current: number, previous: number): number | null {
   return (current - previous) / Math.abs(previous);
 }
 
+/** A ratio as the percent shown on screen, to one decimal place: `0.124` → `12.4`. */
+export function roundedPercent(ratio: number): number {
+  return Math.round(ratio * 1000) / 10;
+}
+
 /** `0.124` → `＋12.4%`, `-0.215` → `−21.5%`, null → `—`. */
 export function formatChange(ratio: number | null): string {
   if (ratio === null || !Number.isFinite(ratio)) return "—";
-  const percent = Math.round(ratio * 1000) / 10;
+  const percent = roundedPercent(ratio);
   if (percent === 0) return "±0.0%";
   return `${percent > 0 ? "＋" : "−"}${Math.abs(percent).toFixed(1)}%`;
 }
