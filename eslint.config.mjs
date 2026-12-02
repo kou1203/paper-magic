@@ -12,6 +12,10 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Playwright output (gitignored): generated, not ours to lint.
+    "playwright-report/**",
+    "test-results/**",
+    "playwright/.auth/**",
   ]),
 ]);
 
