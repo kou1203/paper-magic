@@ -153,6 +153,42 @@ export type Database = {
           },
         ]
       }
+      login_attempts: {
+        Row: {
+          failures: number
+          key: string
+          locked_until: string | null
+          window_started_at: string
+        }
+        Insert: {
+          failures?: number
+          key: string
+          locked_until?: string | null
+          window_started_at?: string
+        }
+        Update: {
+          failures?: number
+          key?: string
+          locked_until?: string | null
+          window_started_at?: string
+        }
+        Relationships: []
+      }
+      login_throttle_secret: {
+        Row: {
+          only_row: boolean
+          secret: string
+        }
+        Insert: {
+          only_row?: boolean
+          secret: string
+        }
+        Update: {
+          only_row?: boolean
+          secret?: string
+        }
+        Relationships: []
+      }
       uploads: {
         Row: {
           byte_size: number | null
@@ -230,7 +266,9 @@ export type Database = {
       }
     }
     Functions: {
-      [_ in never]: never
+      login_begin_attempt: { Args: { p_key: string; p_secret: string }; Returns: number }
+      login_record_success: { Args: { p_key: string; p_secret: string }; Returns: undefined }
+      login_secret_ok: { Args: { p_secret: string }; Returns: boolean }
     }
     Enums: {
       expense_source: "csv" | "receipt" | "manual"

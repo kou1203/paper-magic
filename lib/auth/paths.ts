@@ -2,9 +2,11 @@
 export const HOME_PATH = "/dashboard";
 export const LOGIN_PATH = "/login";
 export const AUTH_CALLBACK_PATH = "/auth/callback";
+/** Email links using `token_hash` + `verifyOtp` (work on any device). */
+export const AUTH_CONFIRM_PATH = "/auth/confirm";
 
 /** Paths reachable without signing in. Everything else requires a session. */
-const PUBLIC_PATHS = [LOGIN_PATH, AUTH_CALLBACK_PATH] as const;
+const PUBLIC_PATHS = [LOGIN_PATH, AUTH_CALLBACK_PATH, AUTH_CONFIRM_PATH] as const;
 
 export function isPublicPath(pathname: string): boolean {
   return PUBLIC_PATHS.some((path) => pathname === path || pathname.startsWith(`${path}/`));
