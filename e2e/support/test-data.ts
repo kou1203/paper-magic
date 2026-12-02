@@ -23,11 +23,14 @@ export function newRunPrefix(): string {
  * A sample statement under src/csv with what its rows should add up to.
  * The sample files hold one month each, every row dated in that month.
  */
-export function sampleCsv(month: string) {
+export function sampleCsv(month: string, year?: number) {
   const file = path.join(__dirname, "..", "..", "src", "csv", `${month}-expense.csv`);
-  const buffer = readFileSync(file);
-  const lines = buffer
-    .toString("utf8")
+  const original = readFileSync(file).toString("utf8");
+  // Optionally the same statement in another year ("2024-06-01" → "2022-06-01"), so a test can
+  // import it without meeting dates other tests use.
+  const text = year === undefined ? original : original.replace(/^(\uFEFF?)?(.*)$/gm, (line) => line.replace(/^(\uFEFF?)2024-/, `$1${year}-`).replace(/^2024-/, `${year}-`));
+  const buffer = Buffer.from(text, "utf8");
+  const lines = text
     .replace(/^﻿/, "")
     .split(/\r?\n/)
     .map((line) => line.trim())
@@ -96,6 +99,15 @@ export async function removeUploads(prefix: string, olderThanMs?: number): Promi
       if (records.error) problems.push(`履歴: ${records.error.message}`);
     }
     if (problems.length > 0) throw new Error(`テストデータを削除できませんでした（${problems.join(" / ")}）`);
+  });
+}
+
+/** Number and total of the test account's expenses dated from `from` up to (not including) `before` (`YYYY-MM-DD`), from the database. */
+export async function expensesBetween(from: string, before: string): Promise<{ count: number; total: number }> {
+  return withTestAccount(async (supabase) => {
+    const { data, error } = await supabase.from("expenses").select("amount_jpy").gte("date", from).lt("date", before).limit(5000);
+    if (error) throw new Error(`経費を読み込めませんでした: ${error.message}`);
+    return { count: data.length, total: data.reduce((sum, row) => sum + row.amount_jpy, 0) };
   });
 }
 
