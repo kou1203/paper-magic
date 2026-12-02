@@ -1,3 +1,10 @@
+-- SETUP (once per environment, not in this file so the secret stays out of git):
+--   insert into public.login_throttle_secret (secret) values ('<same value as LOGIN_THROTTLE_SECRET>');
+-- Until a row exists the functions ignore every call (the throttle is off).
+--
+-- Known trade-off: the limit is per account, so someone who types a victim's
+-- address wrongly five times locks them out for 15 minutes.
+--
 -- Review fixes for the login throttle (KO-14).
 --
 -- 1. The functions were callable by anyone holding the public anon key, so a

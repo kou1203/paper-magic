@@ -11,10 +11,9 @@ function first(value: string | string[] | undefined): string {
 /**
  * The page the email link opens. It only shows a button: the token is used up
  * when the button posts it to ./verify, not when the page loads, so mail
- * scanners that open links in advance cannot spend it. (Anyone who gets a
- * person to press the button for a link of their own would sign that person in
- * to the sender's account; the token is single-use and the account is the
- * sender's own, so the exposure is limited to that.)
+ * scanners that open links in advance cannot spend it. The verify route only
+ * accepts a POST from this site, so another site cannot sign a visitor in to
+ * the sender's account by posting a token of its own.
  */
 export default async function ConfirmPage({ searchParams }: PageProps<"/auth/confirm">) {
   const params = await searchParams;

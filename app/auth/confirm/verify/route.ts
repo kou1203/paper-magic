@@ -18,6 +18,23 @@ function toLogin(request: NextRequest) {
 }
 
 /**
+ * Only our own confirm page may post here. Without this check any site could
+ * auto-submit a form with the *attacker's* token and sign the visitor in to the
+ * attacker's account (login CSRF), so receipts they upload would land there.
+ */
+function isSameSitePost(request: NextRequest): boolean {
+  const site = request.headers.get("sec-fetch-site");
+  if (site !== null && site !== "same-origin") return false;
+  const origin = request.headers.get("origin");
+  if (origin === null) return site === "same-origin";
+  try {
+    return new URL(origin).host === request.headers.get("host");
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Verifies the email link's `token_hash` (see the page next to this route).
  * Unlike the PKCE `code` flow (/auth/callback) it needs no cookie from the
  * browser that signed up, so the link works when opened on another device.
@@ -25,6 +42,7 @@ function toLogin(request: NextRequest) {
  * the one-time token.
  */
 export async function POST(request: NextRequest) {
+  if (!isSameSitePost(request)) return toLogin(request);
   const form = await request.formData();
   const tokenHash = form.get("token_hash");
   const type = parseOtpType(form.get("type"));

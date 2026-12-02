@@ -17,7 +17,10 @@ export function loginThrottleKey(email: string): string {
  */
 export function throttleCredentials(email: string): { p_key: string; p_secret: string } | null {
   const secret = process.env.LOGIN_THROTTLE_SECRET;
-  if (!secret) return null;
+  if (!secret) {
+    if (process.env.NODE_ENV === "production") console.error("[login-throttle] LOGIN_THROTTLE_SECRET is not set: sign-in attempts are not limited");
+    return null;
+  }
   return { p_key: loginThrottleKey(email), p_secret: secret };
 }
 
