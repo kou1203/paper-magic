@@ -74,7 +74,7 @@ export function ReviewForm({
     <div className="flex flex-col gap-4">
       {expense.failedChecks.length > 0 || expense.invoiceAsRead ? (
         <div role="note" className="border border-ink bg-canvas px-3.5 py-3 text-[12.5px]">
-          <p className="mb-1 font-semibold">検算が合わない項目があります。原本と見比べてください。</p>
+          <p className="mb-1 font-semibold">読み取り時の検算が合わない項目があります。原本と見比べてください。</p>
           <ul className="m-0 list-disc pl-5">
             {expense.failedChecks.map((detail) => (
               <li key={detail}>{detail}</li>
@@ -169,6 +169,7 @@ export function ReviewForm({
               disabled={discarding}
               onClick={() =>
                 startDiscard(async () => {
+                  setDiscardError(null);
                   const result = await discardReceipt(expense.id, nextId);
                   // Only reached when it failed: success redirects.
                   dialogRef.current?.close();
