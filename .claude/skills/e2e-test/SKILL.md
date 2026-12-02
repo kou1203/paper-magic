@@ -16,6 +16,8 @@ description: Playwright で Next.js の画面を E2E テストする。「E2E �
 | `e2e/auth.setup.ts` | テスト用アカウントでログインし、セッションを `playwright/.auth/user.json` に保存する（プロジェクト `setup`） |
 | `e2e/app/` | ログイン後の画面。`setup` で保存したセッションを使う（プロジェクト `authenticated`） |
 | `e2e/support/test-user.ts` | テスト用アカウントの環境変数の読み出し |
+| `e2e/support/test-data.ts` | サンプルCSVの読み込みと、テストが作ったデータ（`e2e-` で始まる名前のアップロード、その経費・原本）の片付け |
+| `e2e/app/csv-import.spec.ts` | サンプルCSV（2024年6月）の取り込み。アップロード→履歴→経費明細→ダッシュボード→重複排除。前後でデータを片付ける |
 
 テストファイルは `*.spec.ts` にする。`*.test.ts` は Vitest の単体テストが拾うので使わない。
 
