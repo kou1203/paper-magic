@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { formatLockWait, loginThrottleKey, lockedMessage } from "./login-throttle";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { formatLockWait, loginThrottleKey, lockedMessage, throttleCredentials } from "./login-throttle";
 
 describe("loginThrottleKey", () => {
   it("is a 64-character hex digest", () => {
@@ -31,5 +31,22 @@ describe("formatLockWait", () => {
 
   it("is used in the message", () => {
     expect(lockedMessage(900)).toContain("約15分後");
+  });
+});
+
+describe("throttleCredentials", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("is off without a secret", () => {
+    vi.stubEnv("LOGIN_THROTTLE_SECRET", "");
+    expect(throttleCredentials("a@example.com")).toBeNull();
+  });
+
+  it("carries the key and the secret", () => {
+    vi.stubEnv("LOGIN_THROTTLE_SECRET", "s".repeat(32));
+    expect(throttleCredentials("A@example.com")).toEqual({
+      p_key: loginThrottleKey("a@example.com"),
+      p_secret: "s".repeat(32),
+    });
   });
 });

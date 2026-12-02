@@ -1,21 +1,29 @@
 import { createHash } from "node:crypto";
 
-/** Matches the limits in the `login_throttle` migration (the database is the source of truth). */
-export const MAX_LOGIN_FAILURES = 5;
-
 /**
- * The key the database counts failures under: SHA-256 hex of the trimmed,
+ * The key the database counts attempts under: SHA-256 hex of the trimmed,
  * lower-cased address, so the table never holds an email and `A@x.com` and
- * `a@x.com` share one counter.
+ * `a@x.com` share one counter. The limits themselves (5 attempts per 15
+ * minutes, then a 15 minute lock) live in the `login_throttle` migrations.
  */
 export function loginThrottleKey(email: string): string {
   return createHash("sha256").update(email.trim().toLowerCase()).digest("hex");
 }
 
-/** "しばらく" text for a lock of `seconds`, rounded up to whole minutes. */
+/**
+ * Arguments for the throttle functions, or null when LOGIN_THROTTLE_SECRET is
+ * not set (the throttle is then off). The secret is what stops anyone with the
+ * public anon key from calling the functions directly to lock other accounts.
+ */
+export function throttleCredentials(email: string): { p_key: string; p_secret: string } | null {
+  const secret = process.env.LOGIN_THROTTLE_SECRET;
+  if (!secret) return null;
+  return { p_key: loginThrottleKey(email), p_secret: secret };
+}
+
+/** "N分", rounded up to whole minutes. */
 export function formatLockWait(seconds: number): string {
-  const minutes = Math.max(1, Math.ceil(seconds / 60));
-  return `${minutes}分`;
+  return `${Math.max(1, Math.ceil(seconds / 60))}分`;
 }
 
 export function lockedMessage(seconds: number): string {
