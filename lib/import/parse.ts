@@ -16,16 +16,40 @@ export const MAX_XLSX_COLUMNS = 50;
 /** Rows above the header (titles, account info) plus a little slack. */
 const MAX_XLSX_ROWS = MAX_STATEMENT_ROWS + 100;
 
-/** CSV bytes → statement rows. */
-export function parseCsvStatement(bytes: Uint8Array): ParsedStatement & { encoding: string } {
+/** Options for reading a statement file. */
+export type ParseOptions = { fileName?: string };
+
+/**
+ * CSV bytes → statement rows. Line numbers in messages are physical lines of
+ * the file: a quoted cell that spans several lines pushes the later rows down
+ * by that many lines, as it does in a text editor.
+ */
+export function parseCsvStatement(bytes: Uint8Array, options: ParseOptions = {}): ParsedStatement & { encoding: string } {
   const { text, encoding } = decodeCsv(bytes);
-  const result = Papa.parse<string[]>(text, { skipEmptyLines: false });
+  const rows: string[][] = [];
+  const lineNumbers: number[] = [];
+  const errors: Papa.ParseError[] = [];
+  let start = 0; // where the current row begins in `text`
+  let line = 1; // physical line of `start`
+  Papa.parse<string[]>(text, {
+    skipEmptyLines: false,
+    step: (result) => {
+      rows.push(result.data.map((cell) => cell ?? ""));
+      lineNumbers.push(line);
+      // Papa's own row number is 0 inside step(); report the physical line instead.
+      errors.push(...result.errors.map((e) => ({ ...e, row: line - 1 })));
+      // meta.cursor is the offset just after this row (and its line break).
+      const end = result.meta.cursor;
+      line += (text.slice(start, end).match(/\r\n|\r|\n/g) ?? []).length;
+      start = end;
+    },
+  });
   // Papa reports ragged rows as errors but still returns them; only give up on real quoting errors.
-  const fatal = result.errors.find((e) => e.type === "Quotes");
+  const fatal = errors.find((e) => e.type === "Quotes");
   if (fatal) {
     throw new StatementFormatError(`CSVの${(fatal.row ?? 0) + 1}行目を読み取れませんでした（引用符の対応が取れていません）。`);
   }
-  return { ...readStatement(result.data.map((row) => row.map((cell) => cell ?? ""))), encoding };
+  return { ...readStatement(rows, { lineNumbers, fileName: options.fileName }), encoding };
 }
 
 /** One spreadsheet cell as text: dates as YYYY-MM-DD, formulas as their cached result. */
@@ -46,7 +70,7 @@ function cellText(value: ExcelJS.CellValue): string {
 }
 
 /** xlsx bytes → statement rows from the first worksheet. */
-export async function parseXlsxStatement(bytes: Uint8Array): Promise<ParsedStatement> {
+export async function parseXlsxStatement(bytes: Uint8Array, options: ParseOptions = {}): Promise<ParsedStatement> {
   assertXlsxSignature(bytes);
   // Really inflate (with a hard cap) before exceljs expands it in memory.
   assertZipInflatesWithin(bytes, MAX_XLSX_UNCOMPRESSED_BYTES);
@@ -78,5 +102,5 @@ export async function parseXlsxStatement(bytes: Uint8Array): Promise<ParsedState
   });
   // Fill skipped (empty) rows so line numbers match the sheet.
   for (let i = 0; i < table.length; i++) table[i] ??= [];
-  return readStatement(table);
+  return readStatement(table, { fileName: options.fileName });
 }
