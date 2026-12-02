@@ -17,10 +17,16 @@ function dedupeKey(source: string): string {
 }
 
 /** Records a failure; throws if even that fails, so the caller's fallback runs. */
-async function markFailed(supabase: Supabase, uploadId: string, message: string, rowCount = 0): Promise<void> {
+async function markFailed(
+  supabase: Supabase,
+  uploadId: string,
+  message: string,
+  rowCount = 0,
+  skippedCount = 0,
+): Promise<void> {
   const { error } = await supabase
     .from("uploads")
-    .update({ status: "failed", error_message: truncate(message, 2000), row_count: rowCount })
+    .update({ status: "failed", error_message: truncate(message, 2000), row_count: rowCount, skipped_count: skippedCount })
     .eq("id", uploadId)
     .eq("status", "processing");
   if (error) throw new Error(`アップロードの状態を更新できませんでした: ${error.message}`);
@@ -77,6 +83,10 @@ export async function importStatement(supabase: Supabase, upload: UploadToProces
     return;
   }
 
+  const notes: string[] = [];
+  if (parsed.errors.length > 0) notes.push(`読み取れなかった行: ${summariseErrors(parsed.errors)}`);
+  if (parsed.skippedDeposits > 0) notes.push(`入金の行（${parsed.skippedDeposits}件）は経費ではないため取り込んでいません`);
+
   const resolveCategory = await loadCategoryResolver(supabase);
   const keys = dedupeSource(parsed.rows);
   const records: TablesInsert<"expenses">[] = parsed.rows.map((row, i) => ({
@@ -104,11 +114,16 @@ export async function importStatement(supabase: Supabase, upload: UploadToProces
       // file again is safe, because saved lines are skipped by their keys.
       console.error("importStatement: chunk failed", error);
       const done = inserted > 0 ? `${inserted}件を保存した後に` : "";
+      // Lines of the chunks handled so far that were already imported before, plus the
+      // unreadable and deposit lines found while reading: what was skipped up to here.
+      const handled = Math.min(i + CHUNK, records.length);
+      const skipped = handled - inserted + parsed.errors.length + parsed.skippedDeposits;
       await markFailed(
         supabase,
         upload.id,
-        `${done}保存に失敗しました。同じファイルをもう一度アップロードすると、残りの行を取り込めます。`,
+        [`${done}保存に失敗しました。同じファイルをもう一度アップロードすると、残りの行を取り込めます。`, ...notes].join(" / "),
         inserted,
+        skipped,
       );
       return;
     }
@@ -116,9 +131,6 @@ export async function importStatement(supabase: Supabase, upload: UploadToProces
   }
 
   const duplicates = records.length - inserted;
-  const notes: string[] = [];
-  if (parsed.errors.length > 0) notes.push(`読み取れなかった行: ${summariseErrors(parsed.errors)}`);
-  if (parsed.skippedDeposits > 0) notes.push(`入金の行（${parsed.skippedDeposits}件）は経費ではないため取り込んでいません`);
   const { error } = await supabase
     .from("uploads")
     .update({
