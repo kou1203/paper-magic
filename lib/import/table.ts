@@ -3,14 +3,14 @@ import { MAX_AMOUNT_JPY, parseAmount } from "@/lib/expenses/validation";
 /** A statement as rows of cell strings, before any interpretation. */
 export type RawTable = string[][];
 
-export type ColumnRole = "date" | "description" | "amount" | "category";
+export type ColumnRole = "date" | "description" | "amount" | "category" | "deposit";
 
 /**
  * Header names seen in exports from banks, card issuers and this app's own
  * sample files. Compared after `normaliseHeader`.
  */
 const HEADER_ALIASES: Record<ColumnRole, readonly string[]> = {
-  date: ["date", "日付", "利用日", "ご利用日", "取引日", "利用年月日", "ご利用年月日", "年月日", "お取引日", "購入日"],
+  date: ["date", "日付", "利用日", "ご利用日", "取引日", "利用年月日", "ご利用年月日", "年月日", "お取引日", "購入日", "ご利用日付", "利用日付", "お支払日", "決済日"],
   description: [
     "description",
     "摘要",
@@ -40,8 +40,16 @@ const HEADER_ALIASES: Record<ColumnRole, readonly string[]> = {
     "お引出し",
     "支払額",
     "請求金額",
+    "今回ご利用金額",
+    "今回利用金額",
+    "今回請求額",
+    "お引落し金額",
+    "引落金額",
   ],
   category: ["category", "カテゴリ", "カテゴリー", "分類", "費目", "勘定科目"],
+  // Bank statements keep money in and money out in separate columns. Only
+  // money out is an expense, so this column only tells deposits apart.
+  deposit: ["入金", "入金額", "お預入れ", "お預入金額", "預入金額", "お預り金額", "預入"],
 };
 
 /** Cuts text to `max` characters without splitting an emoji (surrogate pair). */
@@ -66,13 +74,31 @@ export function normaliseHeader(value: string): string {
 
 export type ColumnMap = Partial<Record<ColumnRole, number>> & { date: number; description: number; amount: number };
 
-/** Finds each role's column in a header row; null unless date, description and amount are all present. */
+/** Aliases shorter than this only match a whole header, never the start of a longer one. */
+const MIN_PREFIX_ALIAS = 3;
+
+/**
+ * Finds each role's column in a header row; null unless date, description and
+ * amount are all present. An exact match on a known name wins; a header that
+ * merely starts with a known name (`ご利用日（年/月/日）` after bracket removal
+ * is exact, but `利用日付(カード)` style or `ご利用金額合計` are not) is accepted
+ * in a second pass, for names of three characters or more, so that a two-character
+ * name like 内容 does not claim every header that begins with it.
+ */
 export function detectColumns(header: readonly string[]): ColumnMap | null {
   const normalised = header.map(normaliseHeader);
   const found: Partial<Record<ColumnRole, number>> = {};
-  for (const role of Object.keys(HEADER_ALIASES) as ColumnRole[]) {
+  const taken = (i: number) => Object.values(found).includes(i);
+  const roles = Object.keys(HEADER_ALIASES) as ColumnRole[];
+  for (const role of roles) {
     const aliases = HEADER_ALIASES[role].map(normaliseHeader);
-    const index = normalised.findIndex((h, i) => aliases.includes(h) && !Object.values(found).includes(i));
+    const index = normalised.findIndex((h, i) => aliases.includes(h) && !taken(i));
+    if (index >= 0) found[role] = index;
+  }
+  for (const role of roles) {
+    if (found[role] !== undefined) continue;
+    const aliases = HEADER_ALIASES[role].map(normaliseHeader).filter((a) => a.length >= MIN_PREFIX_ALIAS);
+    const index = normalised.findIndex((h, i) => !taken(i) && aliases.some((a) => h.startsWith(a)));
     if (index >= 0) found[role] = index;
   }
   if (found.date === undefined || found.description === undefined || found.amount === undefined) return null;
@@ -90,23 +116,88 @@ export function findHeader(table: RawTable): { row: number; columns: ColumnMap }
   return null;
 }
 
+function isoOf(year: number, month: number, day: number): string | null {
+  if (year < 2000 || year > 2099) return null;
+  const iso = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+  const date = new Date(`${iso}T00:00:00Z`);
+  if (Number.isNaN(date.getTime()) || date.getUTCMonth() + 1 !== month || date.getUTCDate() !== day) return null;
+  return iso;
+}
+
+/** Year 1 of each Japanese era, minus one: era year n is `BASE + n` in the western calendar. */
+const ERA_BASE: Record<string, number> = { 令和: 2018, r: 2018, 平成: 1988, h: 1988, 昭和: 1925, s: 1925, 大正: 1911, t: 1911 };
+
+/** A date cell read as far as it goes: complete, or a month and day whose year must come from elsewhere. */
+export type ParsedDate = { kind: "full"; iso: string } | { kind: "noYear"; month: number; day: number };
+
 /**
- * Normalises a date cell to `YYYY-MM-DD`. Accepts 2024-06-01, 2024/6/1,
- * 2024.06.01, 2024年6月1日 and 20240601. Rejects impossible dates.
+ * Reads a date cell. Accepts 2024-06-01, 2024/6/1, 2024.06.01, 2024年6月1日,
+ * 20240601, 24/06/01 (two-digit year, 20xx), 令和6年6月1日 / R6.6.1 (also H, S,
+ * T; 元年), and — as "noYear" — 06/01 and 6月1日. Rejects impossible dates.
  */
-export function normaliseDate(raw: string): string | null {
+export function parseDateCell(raw: string): ParsedDate | null {
   const value = raw.normalize("NFKC").trim();
-  const match =
+  const full = (year: number, month: number, day: number): ParsedDate | null => {
+    const iso = isoOf(year, month, day);
+    return iso ? { kind: "full", iso } : null;
+  };
+
+  let m =
     /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[ T].*)?$/.exec(value) ??
     /^(\d{4})年(\d{1,2})月(\d{1,2})日/.exec(value) ??
     /^(\d{4})(\d{2})(\d{2})$/.exec(value);
-  if (!match) return null;
-  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
-  const iso = `${match[1]}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
-  const date = new Date(`${iso}T00:00:00Z`);
-  if (Number.isNaN(date.getTime()) || date.getUTCMonth() + 1 !== month || date.getUTCDate() !== day) return null;
-  if (year < 2000 || year > 2099) return null;
-  return iso;
+  if (m) return full(Number(m[1]), Number(m[2]), Number(m[3]));
+
+  m = /^(令和|平成|昭和|大正|[rhst])\s*(元|\d{1,2})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})日?$/i.exec(value);
+  if (m) {
+    const base = ERA_BASE[m[1].toLowerCase()];
+    const eraYear = m[2] === "元" ? 1 : Number(m[2]);
+    return eraYear >= 1 ? full(base + eraYear, Number(m[3]), Number(m[4])) : null;
+  }
+
+  m = /^(\d{2})[-/.](\d{1,2})[-/.](\d{1,2})$/.exec(value);
+  if (m) return full(2000 + Number(m[1]), Number(m[2]), Number(m[3]));
+
+  m = /^(\d{1,2})[-/](\d{1,2})$/.exec(value) ?? /^(\d{1,2})月(\d{1,2})日$/.exec(value);
+  if (m) {
+    const [month, day] = [Number(m[1]), Number(m[2])];
+    // Leap day included: 2/29 is valid in some year; the year check happens once it is known.
+    if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+    return { kind: "noYear", month, day };
+  }
+  return null;
+}
+
+/** A date cell as `YYYY-MM-DD`, or null when it is unreadable or has no year. */
+export function normaliseDate(raw: string): string | null {
+  const parsed = parseDateCell(raw);
+  return parsed?.kind === "full" ? parsed.iso : null;
+}
+
+/**
+ * Reads an amount cell: everything parseAmount accepts, plus ▲1,000 / △1,000 /
+ * ▼1,000 / (1,000) for negative amounts (refunds), a leading +, and trailing
+ * zero decimals (1000.0, 1,000.00). A real fraction (1000.5) is rejected: yen
+ * have no sub-unit, so rounding it would hide a misread.
+ */
+export function parseStatementAmount(raw: string): number | null {
+  let value = raw.normalize("NFKC").trim();
+  let negative = false;
+  const bracketed = /^\((.*)\)$/.exec(value);
+  if (bracketed) {
+    negative = true;
+    value = bracketed[1].trim();
+  }
+  if (/^[▲△▼]/.test(value)) {
+    negative = !negative;
+    value = value.slice(1).trim();
+  }
+  value = value.replace(/^\+/, "").replace(/(\.0+)(?=\s*円?$|$)/, "");
+  const n = parseAmount(value);
+  if (n === null) return null;
+  // A sign typed inside the brackets as well (▲(1,000), (-1,000)) is not a format we know.
+  if (negative && n < 0) return null;
+  return negative ? -n : n;
 }
 
 export type StatementRow = {
@@ -125,8 +216,37 @@ export type ParsedStatement = { rows: StatementRow[]; errors: RowError[] };
 /** Upper bound on rows taken from one file. */
 export const MAX_STATEMENT_ROWS = 5000;
 
-/** Turns a raw table into statement rows. Blank lines are skipped silently; bad lines are reported. */
-export function readStatement(table: RawTable): ParsedStatement {
+export type ReadOptions = {
+  /** Physical line of each table row in the source file; defaults to the row index + 1. */
+  lineNumbers?: readonly number[];
+  /** The uploaded file's name: its 4-digit year fills in dates that have none. */
+  fileName?: string;
+};
+
+/** The year most rows' complete dates share; ties go to the later year. Null with no complete date. */
+function commonYear(years: readonly number[]): number | null {
+  const counts = new Map<number, number>();
+  for (const y of years) counts.set(y, (counts.get(y) ?? 0) + 1);
+  let best: number | null = null;
+  for (const [year, count] of counts) {
+    if (best === null || count > counts.get(best)! || (count === counts.get(best) && year > best)) best = year;
+  }
+  return best;
+}
+
+/** First 20xx in a file name such as `meisai_2024-06.csv`, or null. */
+function yearFromFileName(name: string | undefined): number | null {
+  const match = name ? /(?<!\d)(20\d{2})(?!\d)/.exec(name.normalize("NFKC")) : null;
+  return match ? Number(match[1]) : null;
+}
+
+/**
+ * Turns a raw table into statement rows. Blank lines are skipped silently; bad
+ * lines are reported. Bank-style tables with a separate deposit column keep
+ * only the withdrawals: a line with money in and none out is not an expense, so
+ * it is skipped without a message.
+ */
+export function readStatement(table: RawTable, options: ReadOptions = {}): ParsedStatement {
   const header = findHeader(table);
   if (!header) {
     throw new StatementFormatError(
@@ -134,31 +254,69 @@ export function readStatement(table: RawTable): ParsedStatement {
     );
   }
   const { columns } = header;
-  const rows: StatementRow[] = [];
+  type Pending = {
+    line: number;
+    date: ParsedDate | null;
+    description: string;
+    amount: number | null;
+    sourceCategory: string | null;
+  };
+  const pending: Pending[] = [];
   const errors: RowError[] = [];
 
   for (let i = header.row + 1; i < table.length; i++) {
     const cells = table[i];
-    const line = i + 1;
+    const line = options.lineNumbers?.[i] ?? i + 1;
     if (cells.every((cell) => cell.trim() === "")) continue;
-    if (rows.length >= MAX_STATEMENT_ROWS) {
-      throw new StatementFormatError(`1つのファイルで取り込めるのは${MAX_STATEMENT_ROWS.toLocaleString("ja-JP")}行までです。`);
+
+    const amountCell = cells[columns.amount] ?? "";
+    if (columns.deposit !== undefined) {
+      const deposit = parseStatementAmount(cells[columns.deposit] ?? "");
+      const noWithdrawal = amountCell.trim() === "" || parseStatementAmount(amountCell) === 0;
+      // Money in and nothing out: a deposit, not an expense.
+      if (deposit !== null && deposit !== 0 && noWithdrawal) continue;
     }
 
-    const date = normaliseDate(cells[columns.date] ?? "");
-    // Stored NFKC-normalised (half-width ｶﾅ → full-width カナ, full-width ＡＢＣ → ABC) so the
-    // same shop reads and dedupes the same whichever card or bank wrote the file.
-    const description = truncate((cells[columns.description] ?? "").normalize("NFKC").trim(), 500);
-    const amount = parseAmount(cells[columns.amount] ?? "");
+    if (pending.length >= MAX_STATEMENT_ROWS) {
+      throw new StatementFormatError(`1つのファイルで取り込めるのは${MAX_STATEMENT_ROWS.toLocaleString("ja-JP")}行までです。`);
+    }
     const category = columns.category === undefined ? "" : normaliseCategory(cells[columns.category] ?? "");
+    pending.push({
+      line,
+      date: parseDateCell(cells[columns.date] ?? ""),
+      // Stored NFKC-normalised (half-width ｶﾅ → full-width カナ, full-width ＡＢＣ → ABC) so the
+      // same shop reads and dedupes the same whichever card or bank wrote the file.
+      description: truncate((cells[columns.description] ?? "").normalize("NFKC").trim(), 500),
+      amount: parseStatementAmount(amountCell),
+      sourceCategory: category ? truncate(category, 100) : null,
+    });
+  }
 
-    if (!date) errors.push({ line, reason: "日付を読み取れません" });
-    else if (!description) errors.push({ line, reason: "摘要が空です" });
-    else if (amount === null) errors.push({ line, reason: "金額を読み取れません" });
-    else if (amount === 0) errors.push({ line, reason: "金額が0円です" });
+  // Dates without a year take the year most other lines have, else the one in the file name.
+  const year =
+    commonYear(pending.flatMap((p) => (p.date?.kind === "full" ? [Number(p.date.iso.slice(0, 4))] : []))) ??
+    yearFromFileName(options.fileName);
+
+  const rows: StatementRow[] = [];
+  for (const p of pending) {
+    let date: string | null = null;
+    let dateError = "日付を読み取れません";
+    if (p.date?.kind === "full") date = p.date.iso;
+    else if (p.date?.kind === "noYear") {
+      if (year === null) dateError = "日付に年がなく、補える年も見つかりません";
+      else {
+        date = isoOf(year, p.date.month, p.date.day);
+        if (!date) dateError = "日付を読み取れません";
+      }
+    }
+
+    if (!date) errors.push({ line: p.line, reason: dateError });
+    else if (!p.description) errors.push({ line: p.line, reason: "摘要が空です" });
+    else if (p.amount === null) errors.push({ line: p.line, reason: "金額を読み取れません" });
+    else if (p.amount === 0) errors.push({ line: p.line, reason: "金額が0円です" });
     // Same limit as the manual form; also keeps values inside the integer column.
-    else if (Math.abs(amount) > MAX_AMOUNT_JPY) errors.push({ line, reason: "金額が大きすぎます" });
-    else rows.push({ line, date, description, amountJpy: amount, sourceCategory: category ? truncate(category, 100) : null });
+    else if (Math.abs(p.amount) > MAX_AMOUNT_JPY) errors.push({ line: p.line, reason: "金額が大きすぎます" });
+    else rows.push({ line: p.line, date, description: p.description, amountJpy: p.amount, sourceCategory: p.sourceCategory });
   }
   return { rows, errors };
 }
@@ -166,7 +324,10 @@ export function readStatement(table: RawTable): ParsedStatement {
 export class StatementFormatError extends Error {}
 
 /**
- * Text for the dedupe key. The occurrence number keeps genuinely repeated
+ * Text for the dedupe key: date, amount, description and the line's order among
+ * identical ones. It does not say which card or account a line came from, so two
+ * cards with an identical charge on one day dedupe against each other when
+ * imported separately; the occurrence number keeps genuinely repeated
  * lines (same day, amount and shop) apart within one file, while importing
  * the same file again yields the same keys, so nothing is added twice.
  */

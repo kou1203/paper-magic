@@ -47,7 +47,8 @@ async function readUpload(supabase: Supabase, upload: UploadToProcess): Promise<
   if (upload.byte_size !== null && bytes.byteLength !== upload.byte_size) {
     throw new StatementFormatError("保存されたファイルが送信内容と一致しませんでした。");
   }
-  return upload.kind === "xlsx" ? parseXlsxStatement(bytes) : parseCsvStatement(bytes);
+  const options = { fileName: upload.file_name };
+  return upload.kind === "xlsx" ? parseXlsxStatement(bytes, options) : parseCsvStatement(bytes, options);
 }
 
 /**
