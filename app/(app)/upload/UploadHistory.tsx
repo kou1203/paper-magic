@@ -91,6 +91,8 @@ export async function UploadHistory() {
 
 function HistoryItem({ row }: { row: HistoryRow }) {
   const counted = row.status === "completed" || row.status === "needs_review";
+  // An import that stopped half way: what was saved and skipped up to then is still on record.
+  const partial = row.status === "failed" && (row.row_count > 0 || row.skipped_count > 0);
   return (
     <tr className="border-b border-dashed border-line last:border-b-0">
       <td className={CELL}>
@@ -100,7 +102,11 @@ function HistoryItem({ row }: { row: HistoryRow }) {
         <span className="block truncate" title={row.file_name}>
           {row.file_name}
         </span>
-        {row.status === "completed" && row.skipped_count > 0 ? (
+        {partial ? (
+          <span className="num block text-xs text-muted">
+            保存済み {row.row_count}件{row.skipped_count > 0 ? ` ・ スキップ ${row.skipped_count}件` : ""}
+          </span>
+        ) : row.status === "completed" && row.skipped_count > 0 ? (
           <span className="num block text-xs text-muted">
             スキップ {row.skipped_count}件（取り込み済みの重複・読み取れない行）
           </span>
@@ -108,7 +114,7 @@ function HistoryItem({ row }: { row: HistoryRow }) {
         {/* Failure reasons, and notes about skipped lines on completed imports. */}
         {row.error_message ? <span className="block text-xs text-muted">{row.error_message}</span> : null}
       </td>
-      <td className={`${CELL} num text-right`}>{counted ? `${row.row_count}件` : "—"}</td>
+      <td className={`${CELL} num text-right`}>{counted || partial ? `${row.row_count}件` : "—"}</td>
       <td className={`${CELL} num pl-3.5 text-muted`}>{formatDateTime(row.created_at)}</td>
       <td className={`${CELL} text-center`}>
         <StatusBadge status={row.status} />

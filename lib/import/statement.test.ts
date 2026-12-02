@@ -101,6 +101,20 @@ describe("importStatement", () => {
     expect(String(failed?.error_message)).toContain("500件を保存した後に");
   });
 
+  it("also records the skipped lines and their reasons when a chunk fails", async () => {
+    // 600 good rows, one unreadable row, and the second chunk (100 rows) fails.
+    const fake = fakeSupabase({
+      file: `${csv(600)}\nbad-date,店X,食費/外食,100`,
+      upsertResults: [{ data: Array.from({ length: 450 }, (_, i) => ({ id: String(i) })), error: null }, { error: { message: "network" } }],
+    });
+    await importStatement(fake.client, upload(fake.byteSize));
+    const failed = fake.calls.uploadUpdates.at(-1);
+    // 450 saved of the first 500: 50 were imported before. One unreadable row. The failed chunk is not "skipped".
+    expect(failed).toMatchObject({ status: "failed", row_count: 450, skipped_count: 50 + 1 });
+    expect(String(failed?.error_message)).toContain("450件を保存した後に");
+    expect(String(failed?.error_message)).toContain("読み取れなかった行: 602行目: 日付を読み取れません");
+  });
+
   it("fails with the format message when no header is found", async () => {
     const fake = fakeSupabase({ file: "foo,bar\n1,2\n" });
     await importStatement(fake.client, upload(fake.byteSize));
