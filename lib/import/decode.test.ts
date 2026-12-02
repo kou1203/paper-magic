@@ -45,6 +45,13 @@ describe("decodeCsv: half-width katakana Shift_JIS is not mistaken for EUC-JP", 
     expect(text).toContain("ﾌﾘｺﾐ ﾔﾏﾀﾞ");
   });
 
+  it("refuses, as a known ambiguous case, half-width ･ + katakana bytes that read as EUC-JP katakana", () => {
+    // A5 B1 A5 B2 is both ･ｱ･ｲ in Shift_JIS and ア イ in EUC-JP; nothing in the bytes says which, so it is refused.
+    const bytes = Uint8Array.from([...ascii("date,description,amount\n2024-06-01,"), 0xa5, 0xb1, 0xa5, 0xb2, ...ascii(",100\n")]);
+    expect(() => new TextDecoder("euc-jp", { fatal: true }).decode(bytes)).not.toThrow();
+    expect(() => decodeCsv(bytes)).toThrow(/EUC-JP/);
+  });
+
   it("keeps half-width katakana mixed with full-width Shift_JIS text", () => {
     expect(decodeCsv(fixture("card-sjis.csv")).encoding).toBe("shift_jis");
   });

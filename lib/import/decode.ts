@@ -19,7 +19,7 @@ export type DecodedText = { text: string; encoding: "utf-8" | "shift_jis" };
 const NOT_UTF8_OR_SJIS = "文字コードを判別できませんでした（UTF-8 または Shift_JIS で保存してください）。";
 const EUC_JP = "EUC-JP の文字コードには対応していません。UTF-8 または Shift_JIS で保存し直してください。";
 const GAIJI =
-  "外字（私用領域の文字）または文字化けの疑いがある文字が含まれているため、取り込みを中止しました。UTF-8 で保存し直してください。";
+  "外字（私用領域の文字）または文字化けの疑いがある文字が含まれているため、取り込みを中止しました。UTF-8 で保存し直してください（外字は保存し直しても残ることがあるため、通常の文字に置き換えてから）。";
 const DAMAGED_UTF8 =
   "UTF-8 として読めないバイトが含まれています。文字化けした経費を保存しないよう、取り込みを中止しました。UTF-8 で保存し直してください。";
 
@@ -86,6 +86,9 @@ function kanaShare(text: string): number {
  */
 const EUC_KANA_SHARE = 0.3;
 
+/** Only a file that is mostly half-width katakana (as read from Shift_JIS) is looked at for EUC-JP at all. */
+const HALFWIDTH_KANA_SHARE = 0.3;
+
 /**
  * Decodes CSV bytes. UTF-8 (with or without BOM) is tried first and must be
  * valid; otherwise Shift_JIS, the usual encoding of Japanese bank exports.
@@ -125,7 +128,7 @@ export function decodeCsv(bytes: Uint8Array): DecodedText {
   const { halfwidthKana, total, privateUse } = describeNonAscii(sjis);
   // Gaiji or replacement characters in a bank export mean the bytes are not what we think they are.
   if (privateUse > 0) throw new StatementFormatError(GAIJI);
-  if (halfwidthKana / Math.max(total, 1) > 0.3) {
+  if (halfwidthKana / Math.max(total, 1) > HALFWIDTH_KANA_SHARE) {
     const euc = decodesAs(bytes, "euc-jp");
     if (euc !== null && kanaShare(euc) >= EUC_KANA_SHARE) throw new StatementFormatError(EUC_JP);
   }
