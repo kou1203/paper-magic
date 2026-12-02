@@ -153,6 +153,27 @@ export type Database = {
           },
         ]
       }
+      login_attempts: {
+        Row: {
+          failures: number
+          key: string
+          locked_until: string | null
+          window_started_at: string
+        }
+        Insert: {
+          failures?: number
+          key: string
+          locked_until?: string | null
+          window_started_at?: string
+        }
+        Update: {
+          failures?: number
+          key?: string
+          locked_until?: string | null
+          window_started_at?: string
+        }
+        Relationships: []
+      }
       uploads: {
         Row: {
           byte_size: number | null
@@ -230,7 +251,8 @@ export type Database = {
       }
     }
     Functions: {
-      [_ in never]: never
+      login_lock_remaining: { Args: { p_key: string }; Returns: number }
+      login_record_failure: { Args: { p_key: string }; Returns: number }
     }
     Enums: {
       expense_source: "csv" | "receipt" | "manual"

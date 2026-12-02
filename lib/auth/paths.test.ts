@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { HOME_PATH, isDataPath, isPublicPath, loginPathFor, safeNextPath } from "./paths";
 
 describe("isPublicPath", () => {
-  it.each(["/login", "/auth/callback", "/auth/callback/extra"])("treats %s as public", (path) => {
+  it.each(["/login", "/auth/callback", "/auth/callback/extra", "/auth/confirm"])("treats %s as public", (path) => {
     expect(isPublicPath(path)).toBe(true);
   });
 

@@ -3,7 +3,8 @@
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { parseCredentials, type Credentials } from "@/lib/auth/credentials";
-import { AUTH_CALLBACK_PATH, safeNextPath } from "@/lib/auth/paths";
+import { loginThrottleKey, lockedMessage } from "@/lib/auth/login-throttle";
+import { AUTH_CONFIRM_PATH, safeNextPath } from "@/lib/auth/paths";
 import { createClient } from "@/lib/supabase/server";
 
 export type AuthFormState = {
@@ -24,11 +25,24 @@ export async function signIn(_prev: AuthFormState, formData: FormData): Promise<
   }
 
   const supabase = await createClient();
+  // Failed attempts are counted per account, because Supabase's own limit is
+  // per IP and every visitor reaches it from this server's IP. The check fails
+  // open: if the counter cannot be read, signing in still works.
+  const throttleKey = loginThrottleKey(parsed.data.email);
+  const lock = await supabase.rpc("login_lock_remaining", { p_key: throttleKey });
+  if (lock.error) console.error("signIn: could not read the login lock", lock.error);
+  else if (lock.data > 0) return { error: lockedMessage(lock.data), email };
+
   const { error } = await supabase.auth.signInWithPassword(parsed.data);
   if (error) {
     // Same message for unknown email and wrong password, so accounts cannot be probed.
     if (error.code === "email_not_confirmed") {
       return { error: "メールアドレスの確認が済んでいません。届いたメールのリンクを開いてください。", email };
+    }
+    if (error.code === "invalid_credentials") {
+      const failure = await supabase.rpc("login_record_failure", { p_key: throttleKey });
+      if (failure.error) console.error("signIn: could not record the failed attempt", failure.error);
+      else if (failure.data > 0) return { error: lockedMessage(failure.data), email };
     }
     return { error: "メールアドレスまたはパスワードが正しくありません。", email };
   }
@@ -47,7 +61,7 @@ export async function signUp(_prev: AuthFormState, formData: FormData): Promise<
   const origin = (await headers()).get("origin");
   const next = safeNextPath(formData.get("next")?.toString());
   const emailRedirectTo = origin
-    ? `${origin}${AUTH_CALLBACK_PATH}?next=${encodeURIComponent(next)}`
+    ? `${origin}${AUTH_CONFIRM_PATH}?next=${encodeURIComponent(next)}`
     : undefined;
 
   const supabase = await createClient();
