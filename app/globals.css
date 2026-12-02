@@ -39,6 +39,29 @@
     color: var(--color-ink);
     font-family: var(--font-sans);
   }
+
+  /* Printed pages are plain white paper; the cards keep their own borders. */
+  @media print {
+    body {
+      background: var(--color-white);
+    }
+  }
+}
+
+/*
+ * Printing (the reports page's 「PDF出力」 uses the browser's print dialog):
+ * A4 with a modest margin. Browsers drop background colours when printing
+ * unless told to keep them, which would blank the donut and the bars, so the
+ * charts opt in with `print-exact`.
+ */
+@page {
+  size: A4;
+  margin: 12mm;
+}
+
+@utility print-exact {
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
 }
 
 /* Tabular figures for amounts, dates and counts. */

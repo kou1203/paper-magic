@@ -6,7 +6,7 @@ import { SidebarNav } from "./SidebarNav";
 /** The navy sidebar. `account` fills the bottom block (user name, sign out). */
 export function Sidebar({ account }: { account: ReactNode }) {
   return (
-    <aside className="sticky top-0 flex h-screen w-56 shrink-0 flex-col bg-navy pt-[22px] pb-[18px] text-sidebar-text">
+    <aside className="sticky top-0 flex h-screen w-56 shrink-0 flex-col bg-navy pt-[22px] pb-[18px] text-sidebar-text print:hidden">
       <Link
         href="/dashboard"
         className="mb-3.5 border-b border-navy-line px-[22px] pb-5 focus-visible:outline-2 focus-visible:outline-sky"

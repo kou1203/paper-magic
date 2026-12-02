@@ -7,6 +7,7 @@ import { MonthlyTrendChart } from "@/components/charts/MonthlyTrendChart";
 import { PageBody, PageHeader } from "@/components/layout/PageHeader";
 import { ButtonLink } from "@/components/ui/Button";
 import { CardTitle } from "@/components/ui/Card";
+import { EmptyPanelText } from "@/components/ui/EmptyPanelText";
 import { MonthSwitcher } from "@/components/ui/MonthSwitcher";
 import { KindTag } from "@/components/ui/SourceTag";
 import { StatusBadge } from "@/components/ui/StatusBadge";
@@ -94,10 +95,6 @@ function Kpis({ data }: { data: DashboardData }) {
       </section>
     </div>
   );
-}
-
-function EmptyPanelText({ children }: { children: ReactNode }) {
-  return <p className="py-10 text-center text-[13px] tracking-[0.06em] text-muted">{children}</p>;
 }
 
 function Charts({ data }: { data: DashboardData }) {
