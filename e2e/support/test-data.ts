@@ -28,7 +28,8 @@ export function sampleCsv(month: string, year?: number) {
   const original = readFileSync(file).toString("utf8");
   // Optionally the same statement in another year ("2024-06-01" → "2022-06-01"), so a test can
   // import it without meeting dates other tests use.
-  const text = year === undefined ? original : original.replace(/^(\uFEFF?)?(.*)$/gm, (line) => line.replace(/^(\uFEFF?)2024-/, `$1${year}-`).replace(/^2024-/, `${year}-`));
+  // (Dates are rewritten as text, so a statement with a 02-29 would break in a non-leap year; the samples have none.)
+  const text = year === undefined ? original : original.replace(/^(\uFEFF?)2024-/gm, `$1${year}-`);
   const buffer = Buffer.from(text, "utf8");
   const lines = text
     .replace(/^﻿/, "")

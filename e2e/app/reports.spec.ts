@@ -22,7 +22,7 @@ const firstHalf = sum(statements.slice(0, 6).map((s) => s.total));
 const secondHalf = sum(statements.slice(6).map((s) => s.total));
 
 /** `40件` but not `140件`; yen amounts likewise. */
-const exactly = (text: string) => new RegExp(`(?<![\\d,])${text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?!\\d)`);
+const exactly = (text: string) => new RegExp(`(?<![\\d,])${text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\d,])`);
 
 /** The yen amount in a cell such as `¥1,280`, `＋¥14,000(＋29.2%)` or `−¥5,780(−21.5%)`. */
 function yen(text: string): number {
@@ -37,16 +37,16 @@ async function cellTexts(rows: Locator, column: number): Promise<string[]> {
 }
 
 async function drop(page: Page, files: { name: string; buffer: Buffer }[]) {
-  // Files set before the page has hydrated are ignored; a dropped file shows up in the list at once,
-  // so if the first one does not, load the page again and retry.
-  await expect(async () => {
-    await page.goto("/upload");
-    await page
-      .getByRole("group", { name: "CSVファイル" })
-      .locator('input[type="file"]')
-      .setInputFiles(files.map((f) => ({ name: f.name, mimeType: "text/csv", buffer: f.buffer })));
-    await expect(page.getByRole("listitem").filter({ hasText: files[0].name })).toBeVisible({ timeout: 5_000 });
-  }).toPass({ timeout: 60_000 });
+  await page.goto("/upload");
+  const input = page.getByRole("group", { name: "CSVファイル" }).locator('input[type="file"]');
+  // Files set before React has attached to the page are ignored. React marks the elements it has
+  // hydrated with a `__react…` property, so wait for that instead of guessing (and never retry:
+  // a second drop could upload everything twice).
+  await page.waitForFunction(() => {
+    const el = document.querySelector('input[type="file"]');
+    return el !== null && Object.keys(el).some((key) => key.startsWith("__react"));
+  });
+  await input.setInputFiles(files.map((f) => ({ name: f.name, mimeType: "text/csv", buffer: f.buffer })));
   for (const file of files) {
     await expect(page.getByRole("listitem").filter({ hasText: file.name }).getByText("受け付けました")).toBeVisible(SLOW);
   }
@@ -88,21 +88,24 @@ test.describe("レポート画面", () => {
     await expect(page.getByRole("heading", { level: 1, name: "レポート" })).toBeVisible(SLOW);
     await expect(page.getByRole("combobox", { name: "期間" })).toHaveValue(String(YEAR));
 
-    await expect(section(page, "カテゴリ構成比")).toContainText(exactly(formatJPY(yearTotal)));
+    // The total sits in the middle of the ring (an aria-hidden element), not just anywhere in the card.
+    await expect(section(page, "カテゴリ構成比").locator("[aria-hidden]").filter({ hasText: "合計" })).toContainText(
+      exactly(formatJPY(yearTotal)),
+    );
 
     const totals = section(page, "勘定科目別 合計");
     const rows = totals.locator("tbody tr");
     await expect(rows.first()).toBeVisible(SLOW);
     // The category rows add up to the total shown below them, which is the CSV total.
-    expect(sum((await cellTexts(rows, 1)).map(yen))).toBe(yearTotal);
-    await expect(totals.locator("tfoot")).toContainText(exactly(formatJPY(yearTotal)));
+    await expect.poll(async () => sum((await cellTexts(rows, 1)).map(yen))).toBe(yearTotal);
+    await expect(totals.locator("tfoot td")).toHaveText(formatJPY(yearTotal));
   });
 
   test("上半期と下半期の合計が CSV と一致し、足すと通年になる", async ({ page }) => {
     await page.goto(`/reports?period=${YEAR}-H1`);
-    await expect(section(page, "勘定科目別 合計").locator("tfoot")).toContainText(exactly(formatJPY(firstHalf)));
+    await expect(section(page, "勘定科目別 合計").locator("tfoot td")).toHaveText(formatJPY(firstHalf));
     await page.goto(`/reports?period=${YEAR}-H2`);
-    await expect(section(page, "勘定科目別 合計").locator("tfoot")).toContainText(exactly(formatJPY(secondHalf)));
+    await expect(section(page, "勘定科目別 合計").locator("tfoot td")).toHaveText(formatJPY(secondHalf));
     expect(firstHalf + secondHalf).toBe(yearTotal);
   });
 
@@ -111,7 +114,7 @@ test.describe("レポート画面", () => {
     await page.getByRole("combobox", { name: "期間" }).selectOption(`${YEAR}-H1`);
     await page.getByRole("button", { name: "表示" }).click();
     await expect(page).toHaveURL(new RegExp(`period=${YEAR}-H1`));
-    await expect(section(page, "勘定科目別 合計").locator("tfoot")).toContainText(exactly(formatJPY(firstHalf)));
+    await expect(section(page, "勘定科目別 合計").locator("tfoot td")).toHaveText(formatJPY(firstHalf));
   });
 
   test("前月比の表が 11月 → 12月の合計と増減額に一致する", async ({ page }) => {
@@ -120,12 +123,10 @@ test.describe("レポート画面", () => {
     const rows = table.locator("tbody tr");
     await expect(rows.first()).toBeVisible(SLOW);
 
-    const november = sum((await cellTexts(rows, 1)).map(yen));
-    const december = sum((await cellTexts(rows, 2)).map(yen));
-    const changes = sum((await cellTexts(rows, 3)).map(yen));
-    expect(november).toBe(monthTotal("11"));
-    expect(december).toBe(monthTotal("12"));
-    expect(changes).toBe(monthTotal("12") - monthTotal("11"));
+    const column = (index: number) => async () => sum((await cellTexts(rows, index)).map(yen));
+    await expect.poll(column(1)).toBe(monthTotal("11"));
+    await expect.poll(column(2)).toBe(monthTotal("12"));
+    await expect.poll(column(3)).toBe(monthTotal("12") - monthTotal("11"));
   });
 
   test("前年同月比較に前年の6月が出て、データの無い月は「データなし」になる", async ({ page }) => {
@@ -141,16 +142,22 @@ test.describe("レポート画面", () => {
     await expect(may).toContainText(exactly(formatJPY(monthTotal("05"))));
   });
 
-  test("印刷では、サイドバーと操作ボタンが隠れ、レポートは残る", async ({ page }) => {
+  test("印刷では、サイドバーと操作ボタンが隠れ、印刷用の見出しが現れる", async ({ page }) => {
     await page.goto(`/reports?period=${YEAR}`);
-    await expect(page.getByRole("button", { name: "PDF出力" })).toBeVisible(SLOW);
+    const picker = page.getByRole("combobox", { name: "期間" });
+    await expect(picker).toBeVisible(SLOW);
+    await expect(page.getByRole("button", { name: "PDF出力" })).toBeVisible();
     await expect(page.getByRole("navigation", { name: "メインメニュー" })).toBeVisible();
+
+    // On screen the heading is visually hidden (a 1px box); in print it takes its place on the page.
+    const title = page.getByRole("heading", { name: `${YEAR}年通年 経費レポート` });
+    expect((await title.boundingBox())?.width).toBeLessThanOrEqual(1);
 
     await page.emulateMedia({ media: "print" });
     await expect(page.getByRole("navigation", { name: "メインメニュー" })).toBeHidden();
     await expect(page.getByRole("button", { name: "PDF出力" })).toBeHidden();
-    await expect(page.getByRole("combobox", { name: "期間" })).toBeHidden();
-    await expect(page.getByText(`${YEAR}年通年 経費レポート`)).toBeVisible();
+    await expect(picker).toBeHidden();
+    await expect.poll(async () => (await title.boundingBox())?.width ?? 0).toBeGreaterThan(100);
     await expect(section(page, "勘定科目別 合計")).toBeVisible();
   });
 });
