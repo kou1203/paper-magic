@@ -4,6 +4,9 @@ import { clearLoginThrottle, throttleSecret } from "../support/test-data";
 import { testUser } from "../support/test-user";
 
 const user = testUser();
+// This file types the test account's real password into the form, so nothing may record it:
+// no trace, video or screenshot (the sign-in in auth.setup.ts is configured the same way).
+test.use({ trace: "off", video: "off", screenshot: "off", storageState: { cookies: [], origins: [] } });
 test.skip(!user || !throttleSecret(), "テスト用アカウントと LOGIN_THROTTLE_SECRET が未設定のため、ログイン制限のテストをスキップします");
 
 /** Five failed attempts are allowed; the sixth is refused (see the login_throttle migration). */
@@ -23,7 +26,7 @@ async function openLogin(page: Page) {
   });
 }
 
-/** Signs in through the form and waits until the server has answered. */
+/** Signs in through the form and waits until the server has answered and the screen shows it. */
 async function submit(page: Page, email: string, password: string) {
   await page.getByLabel("メールアドレス").fill(email);
   await page.getByLabel("パスワード").fill(password);
@@ -31,9 +34,19 @@ async function submit(page: Page, email: string, password: string) {
     page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname === "/login"),
     page.locator("form").getByRole("button").click(),
   ]);
+  // The button is disabled while the action runs; enabled again means the answer is on screen.
+  await expect(page.locator("form").getByRole("button")).toBeEnabled();
 }
 
+// Both tests use the shared test account's counter, so they run one after the other. The file lives
+// under e2e/app so that it starts after auth.setup.ts has signed in, and its two or three failures
+// never meet that sign-in.
+test.describe.configure({ mode: "serial" });
+
 test.describe("ログイン試行の制限", () => {
+  // Start from a clean counter even if an earlier run was killed half way.
+  test.beforeAll(() => clearLoginThrottle(user!.email));
+
   // The counters live in the shared database; give them back whatever happens.
   test.afterAll(async () => {
     for (const email of [strangerEmail, user!.email]) {
@@ -50,7 +63,10 @@ test.describe("ログイン試行の制限", () => {
     }
 
     await submit(page, strangerEmail, WRONG);
-    await expect(page.getByText(/このメールアドレスでは一時的に試行できません。約\d+分後にもう一度お試しください/)).toBeVisible();
+    await expect(
+      page.getByText("このメールアドレスでは一時的に試行できません。約15分後にもう一度お試しください"),
+      "6回目が拒否されません（LOGIN_THROTTLE_SECRET が DB の login_throttle_secret の値と一致しているか確認してください）",
+    ).toBeVisible();
     await expect(page.getByText(WRONG_MESSAGE)).toHaveCount(0);
     // The address was kept for another try.
     await expect(page.getByLabel("メールアドレス")).toHaveValue(strangerEmail);
@@ -71,7 +87,11 @@ test.describe("ログイン試行の制限", () => {
     await expect(page).toHaveURL(/\/dashboard/);
 
     // A signed-in browser is sent away from /login, so use a fresh one.
-    const other = await page.context().browser()!.newContext();
+    const other = await page.context().browser()!.newContext({
+      baseURL: test.info().project.use.baseURL,
+      locale: "ja-JP",
+      timezoneId: "Asia/Tokyo",
+    });
     try {
       const again = await other.newPage();
       await openLogin(again);
