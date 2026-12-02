@@ -2,6 +2,7 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { loginThrottleKey } from "@/lib/auth/login-throttle";
 import { testUser } from "./test-user";
 
 /** Every file this suite uploads starts with this; cleanup never touches other uploads. */
@@ -233,4 +234,23 @@ export async function countPendingReceipts(): Promise<number> {
     if (error) throw new Error(`確認待ちを数えられませんでした: ${error.message}`);
     return count ?? 0;
   });
+}
+
+/** Whether the login throttle can be exercised: it needs its shared secret (see .env.example). */
+export function throttleSecret(): string | null {
+  return process.env.LOGIN_THROTTLE_SECRET || null;
+}
+
+/**
+ * Gives an account its login attempts back, the way a successful sign-in does
+ * (the database function the app itself calls). Works only with the throttle secret.
+ */
+export async function clearLoginThrottle(email: string): Promise<void> {
+  const secret = throttleSecret();
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+  if (!secret || !url || !key) throw new Error("LOGIN_THROTTLE_SECRET と Supabase の環境変数が必要です。");
+  const supabase = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
+  const { error } = await supabase.rpc("login_record_success", { p_key: loginThrottleKey(email), p_secret: secret });
+  if (error) throw new Error(`ログイン試行の回数を戻せませんでした: ${error.message}`);
 }
