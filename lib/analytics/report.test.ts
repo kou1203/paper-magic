@@ -433,7 +433,7 @@ describe("sample statements in src/csv (2024)", () => {
       .split("\n")
       .slice(1)
       .map((line) => {
-        const [date, , category, amount] = line.split(",");
+        const [, , category, amount] = line.split(",");
         return { month: `2024-${month}`, category, amount: Number(amount) };
       }),
   );
