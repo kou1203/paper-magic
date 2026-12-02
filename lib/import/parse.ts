@@ -36,7 +36,8 @@ export function parseCsvStatement(bytes: Uint8Array, options: ParseOptions = {})
     step: (result) => {
       rows.push(result.data.map((cell) => cell ?? ""));
       lineNumbers.push(line);
-      errors.push(...result.errors);
+      // Papa's own row number is 0 inside step(); report the physical line instead.
+      errors.push(...result.errors.map((e) => ({ ...e, row: line - 1 })));
       // meta.cursor is the offset just after this row (and its line break).
       const end = result.meta.cursor;
       line += (text.slice(start, end).match(/\r\n|\r|\n/g) ?? []).length;

@@ -29,7 +29,7 @@ describe("parseDateCell", () => {
     expect(parseDateCell(raw)).toEqual({ kind: "noYear", month, day });
   });
 
-  it.each(["", "abc", "2024-13-01", "2023-02-29", "24/02/30", "13/01", "6/32", "R0.1.1", "S30.1.1", "1999-01-01"])(
+  it.each(["", "abc", "2024-13-01", "2023-02-29", "24/02/30", "13/01", "6/32", "R0.1.1", "S30.1.1", "1999-01-01", "06/01/24", "12/06/15"])(
     "rejects %j",
     (raw) => {
       expect(parseDateCell(raw)).toBeNull();
@@ -89,7 +89,11 @@ describe("detectColumns: header variants", () => {
 });
 
 describe("readStatement: bank statements with money in and out", () => {
-  const table = [
+  it("counts the skipped deposits", () => {
+    expect(readStatement(table()).skippedDeposits).toBe(2);
+  });
+
+  const table = () => [
     ["日付", "摘要", "出金", "入金", "残高"],
     ["2024/06/01", "家賃", "80,000", "", "420,000"],
     ["2024/06/05", "給与", "", "300,000", "720,000"],
@@ -99,12 +103,20 @@ describe("readStatement: bank statements with money in and out", () => {
   ];
 
   it("keeps withdrawals, skips deposits silently, and reports a line with no amount at all", () => {
-    const { rows, errors } = readStatement(table);
+    const { rows, errors } = readStatement(table());
     expect(rows.map((r) => [r.description, r.amountJpy])).toEqual([
       ["家賃", 80000],
       ["ATM", 10000],
     ]);
     expect(errors).toEqual([{ line: 6, reason: "金額を読み取れません" }]);
+  });
+
+  it("does not skip a line whose deposit cell is unreadable", () => {
+    const { errors } = readStatement([
+      ["日付", "摘要", "出金", "入金"],
+      ["2024/06/01", "A", "", "abc"],
+    ]);
+    expect(errors).toEqual([{ line: 2, reason: "金額を読み取れません" }]);
   });
 
   it("a table without a deposit column still reports an empty amount", () => {
@@ -142,6 +154,20 @@ describe("readStatement: dates without a year", () => {
     expect(errors).toEqual([{ line: 2, reason: "日付に年がなく、補える年も見つかりません" }]);
   });
 
+  it("moves to the next year when the months wrap from December to January", () => {
+    const { rows } = readStatement([header, ["12/30", "A", "1"], ["12/31", "B", "1"], ["1/5", "C", "1"]], {
+      fileName: "card_2024-12.csv",
+    });
+    expect(rows.map((r) => r.date)).toEqual(["2024-12-30", "2024-12-31", "2025-01-05"]);
+  });
+
+  it("moves to the previous year in a newest-first file", () => {
+    const { rows } = readStatement([header, ["1/5", "C", "1"], ["12/31", "B", "1"], ["12/30", "A", "1"]], {
+      fileName: "card_2025-01.csv",
+    });
+    expect(rows.map((r) => r.date)).toEqual(["2025-01-05", "2024-12-31", "2024-12-30"]);
+  });
+
   it("rejects 2/29 when the year is not a leap year", () => {
     const { rows, errors } = readStatement([header, ["2023/03/01", "A", "1"], ["2/29", "B", "1"]]);
     expect(rows).toHaveLength(1);
@@ -163,6 +189,10 @@ describe("parseCsvStatement: formats end to end", () => {
     const { rows, errors } = csv('date,description,amount\n2024-06-01,"two\nlines",100\n2024-06-02,ok,100\nbad,row,100\n');
     expect(rows.map((r) => r.line)).toEqual([2, 4]);
     expect(errors).toEqual([{ line: 5, reason: "日付を読み取れません" }]);
+  });
+
+  it("reports an unclosed quote on its physical line", () => {
+    expect(() => csv('date,description,amount\n2024-06-01,a,100\n2024-06-02,"b,100\n')).toThrow(/3行目/);
   });
 
   it("counts physical lines with CRLF line endings", () => {

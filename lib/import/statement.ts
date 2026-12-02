@@ -116,13 +116,16 @@ export async function importStatement(supabase: Supabase, upload: UploadToProces
   }
 
   const duplicates = records.length - inserted;
+  const notes: string[] = [];
+  if (parsed.errors.length > 0) notes.push(`読み取れなかった行: ${summariseErrors(parsed.errors)}`);
+  if (parsed.skippedDeposits > 0) notes.push(`入金の行（${parsed.skippedDeposits}件）は経費ではないため取り込んでいません`);
   const { error } = await supabase
     .from("uploads")
     .update({
       status: "completed",
       row_count: inserted,
-      skipped_count: duplicates + parsed.errors.length,
-      error_message: parsed.errors.length > 0 ? `読み取れなかった行: ${summariseErrors(parsed.errors)}` : null,
+      skipped_count: duplicates + parsed.errors.length + parsed.skippedDeposits,
+      error_message: notes.length > 0 ? notes.join(" / ") : null,
     })
     .eq("id", upload.id)
     .eq("status", "processing");

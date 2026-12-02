@@ -79,11 +79,12 @@ const MIN_PREFIX_ALIAS = 3;
 
 /**
  * Finds each role's column in a header row; null unless date, description and
- * amount are all present. An exact match on a known name wins; a header that
- * merely starts with a known name (`ご利用日（年/月/日）` after bracket removal
- * is exact, but `利用日付(カード)` style or `ご利用金額合計` are not) is accepted
- * in a second pass, for names of three characters or more, so that a two-character
- * name like 内容 does not claim every header that begins with it.
+ * amount are all present. A name that is exactly a known one wins. Otherwise a
+ * header that merely *starts with* a known name is accepted (`ご利用金額合計`
+ * for `ご利用金額`), but only for known names of three characters or more, so a
+ * two-character name like 内容 does not claim every header that begins with it.
+ * Prefix matches can pick the wrong column (a 合計 or 残高 column next to the
+ * real one), which is why an exact match is always tried first for every role.
  */
 export function detectColumns(header: readonly string[]): ColumnMap | null {
   const normalised = header.map(normaliseHeader);
@@ -155,8 +156,10 @@ export function parseDateCell(raw: string): ParsedDate | null {
     return eraYear >= 1 ? full(base + eraYear, Number(m[3]), Number(m[4])) : null;
   }
 
+  // YY/M/D. A first part of 12 or less could as well be the month of an
+  // American MM/DD/YY (06/01/24), so only 13 and up is read as a year.
   m = /^(\d{2})[-/.](\d{1,2})[-/.](\d{1,2})$/.exec(value);
-  if (m) return full(2000 + Number(m[1]), Number(m[2]), Number(m[3]));
+  if (m) return Number(m[1]) >= 13 ? full(2000 + Number(m[1]), Number(m[2]), Number(m[3])) : null;
 
   m = /^(\d{1,2})[-/](\d{1,2})$/.exec(value) ?? /^(\d{1,2})月(\d{1,2})日$/.exec(value);
   if (m) {
@@ -211,7 +214,12 @@ export type StatementRow = {
 
 export type RowError = { line: number; reason: string };
 
-export type ParsedStatement = { rows: StatementRow[]; errors: RowError[] };
+export type ParsedStatement = {
+  rows: StatementRow[];
+  errors: RowError[];
+  /** Lines with money in and none out (bank statements): not expenses, skipped without an error. */
+  skippedDeposits: number;
+};
 
 /** Upper bound on rows taken from one file. */
 export const MAX_STATEMENT_ROWS = 5000;
@@ -234,7 +242,11 @@ function commonYear(years: readonly number[]): number | null {
   return best;
 }
 
-/** First 20xx in a file name such as `meisai_2024-06.csv`, or null. */
+/**
+ * First 20xx in a file name such as `meisai_2024-06.csv`, or null. A name with
+ * several years (`2023-2024.csv`) gives the first, which is taken to be the year
+ * the statement starts in.
+ */
 function yearFromFileName(name: string | undefined): number | null {
   const match = name ? /(?<!\d)(20\d{2})(?!\d)/.exec(name.normalize("NFKC")) : null;
   return match ? Number(match[1]) : null;
@@ -263,6 +275,7 @@ export function readStatement(table: RawTable, options: ReadOptions = {}): Parse
   };
   const pending: Pending[] = [];
   const errors: RowError[] = [];
+  let skippedDeposits = 0;
 
   for (let i = header.row + 1; i < table.length; i++) {
     const cells = table[i];
@@ -274,12 +287,12 @@ export function readStatement(table: RawTable, options: ReadOptions = {}): Parse
       const deposit = parseStatementAmount(cells[columns.deposit] ?? "");
       const noWithdrawal = amountCell.trim() === "" || parseStatementAmount(amountCell) === 0;
       // Money in and nothing out: a deposit, not an expense.
-      if (deposit !== null && deposit !== 0 && noWithdrawal) continue;
+      if (deposit !== null && deposit !== 0 && noWithdrawal) {
+        skippedDeposits++;
+        continue;
+      }
     }
 
-    if (pending.length >= MAX_STATEMENT_ROWS) {
-      throw new StatementFormatError(`1つのファイルで取り込めるのは${MAX_STATEMENT_ROWS.toLocaleString("ja-JP")}行までです。`);
-    }
     const category = columns.category === undefined ? "" : normaliseCategory(cells[columns.category] ?? "");
     pending.push({
       line,
@@ -298,14 +311,23 @@ export function readStatement(table: RawTable, options: ReadOptions = {}): Parse
     yearFromFileName(options.fileName);
 
   const rows: StatementRow[] = [];
+  // Dates without a year follow the file's order: when the month falls back
+  // from December to January the year goes up, and the other way round for a
+  // newest-first file. Without this, a statement that spans New Year would put
+  // its January lines eleven months early.
+  let yearless = year;
+  let previousMonth: number | null = null;
   for (const p of pending) {
     let date: string | null = null;
     let dateError = "日付を読み取れません";
     if (p.date?.kind === "full") date = p.date.iso;
     else if (p.date?.kind === "noYear") {
-      if (year === null) dateError = "日付に年がなく、補える年も見つかりません";
+      if (yearless === null) dateError = "日付に年がなく、補える年も見つかりません";
       else {
-        date = isoOf(year, p.date.month, p.date.day);
+        if (previousMonth !== null && previousMonth - p.date.month >= 6) yearless += 1;
+        else if (previousMonth !== null && p.date.month - previousMonth >= 6) yearless -= 1;
+        previousMonth = p.date.month;
+        date = isoOf(yearless, p.date.month, p.date.day);
         if (!date) dateError = "日付を読み取れません";
       }
     }
@@ -316,16 +338,22 @@ export function readStatement(table: RawTable, options: ReadOptions = {}): Parse
     else if (p.amount === 0) errors.push({ line: p.line, reason: "金額が0円です" });
     // Same limit as the manual form; also keeps values inside the integer column.
     else if (Math.abs(p.amount) > MAX_AMOUNT_JPY) errors.push({ line: p.line, reason: "金額が大きすぎます" });
-    else rows.push({ line: p.line, date, description: p.description, amountJpy: p.amount, sourceCategory: p.sourceCategory });
+    else {
+      if (rows.length >= MAX_STATEMENT_ROWS) {
+        throw new StatementFormatError(`1つのファイルで取り込めるのは${MAX_STATEMENT_ROWS.toLocaleString("ja-JP")}行までです。`);
+      }
+      rows.push({ line: p.line, date, description: p.description, amountJpy: p.amount, sourceCategory: p.sourceCategory });
+    }
   }
-  return { rows, errors };
+  return { rows, errors, skippedDeposits };
 }
 
 export class StatementFormatError extends Error {}
 
 /**
  * Text for the dedupe key: date, amount, description and the line's order among
- * identical ones. It does not say which card or account a line came from, so two
+ * identical ones. A date that had no year in the file is keyed by the year it was
+ * given, so the same file named for another year imports as new lines. It does not say which card or account a line came from, so two
  * cards with an identical charge on one day dedupe against each other when
  * imported separately; the occurrence number keeps genuinely repeated
  * lines (same day, amount and shop) apart within one file, while importing
