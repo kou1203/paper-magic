@@ -48,7 +48,7 @@ export function CategoryDonut({ items, total }: { items: CategoryShare[]; total:
         style={{ background: ringBackground(items) }}
       >
         <div className="absolute inset-[34px] flex flex-col items-center justify-center rounded-full bg-white">
-          <span className="text-[10px] tracking-[0.16em] text-muted">累計</span>
+          <span className="text-[10px] tracking-[0.16em] text-muted">合計</span>
           {/* A long total (eight digits and more) must still fit inside the ring. */}
           <span className={["num font-serif font-bold", totalText.length > 11 ? "text-sm" : "text-[17px]"].join(" ")}>
             {totalText}

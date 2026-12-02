@@ -166,10 +166,15 @@ export function buildReport({
     categoryTotals.push({ code: cell.code, name: cell.name, total: cell.total });
   }
 
-  // The last two months of the period. A period has at least six months, so
-  // both always fall in the same year.
-  const current = months[months.length - 1];
-  const previous = months[months.length - 2];
+  // Two consecutive months of the period (a period has at least six months).
+  // The comparison ends at the latest month that has data, so a year that is
+  // still running (no December yet) is not shown as everything falling by 100%.
+  // The first month is never the end: its predecessor lies outside the period.
+  // With no data after the first month, it falls back to the period's last month.
+  const lastWithData = months.map((m, i) => (i > 0 && index.has(m) ? i : -1)).reduce((a, b) => Math.max(a, b), -1);
+  const currentIndex = lastWithData > 0 ? lastWithData : months.length - 1;
+  const current = months[currentIndex];
+  const previous = months[currentIndex - 1];
   const merged = new Map<string, { cell: Cell; previous: number; current: number }>();
   for (const cell of index.get(previous)?.values() ?? []) {
     merged.set(cell.code, { cell, previous: cell.total, current: 0 });

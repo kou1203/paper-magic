@@ -304,6 +304,15 @@ describe("buildReport: month over month by category", () => {
     }
   });
 
+  it("ends the comparison at the latest month with data in a year still running", () => {
+    const { monthOverMonth } = report(YEAR_2024, [
+      ["2024-09", "travel", 100],
+      ["2024-10", "travel", 130],
+    ]);
+    expect([monthOverMonth.previous, monthOverMonth.current]).toEqual(["2024-09", "2024-10"]);
+    expect(monthOverMonth.rows[0]).toMatchObject({ previous: 100, current: 130, diff: 30 });
+  });
+
   it("treats a category that is new this month as an increase without a rate", () => {
     const { monthOverMonth } = report(H1_2024, [["2024-06", "books", 3300]]);
     expect(monthOverMonth.rows).toEqual([
@@ -314,10 +323,14 @@ describe("buildReport: month over month by category", () => {
   });
 
   it("treats a category that stopped as a full decrease", () => {
-    const { monthOverMonth } = report(H1_2024, [["2024-05", "insurance", 6480]]);
-    expect(monthOverMonth.rows[0]).toMatchObject({ previous: 6480, current: 0, diff: -6480, ratio: -1 });
+    const { monthOverMonth } = report(H1_2024, [
+      ["2024-05", "insurance", 6480],
+      ["2024-06", "travel", 100],
+    ]);
+    const insurance = monthOverMonth.rows.find((r) => r.code === "insurance")!;
+    expect(insurance).toMatchObject({ previous: 6480, current: 0, diff: -6480, ratio: -1 });
     expect(formatChangeAmount(-6480, -1)).toBe("−¥6,480(−100.0%)");
-    expect(changeTone(monthOverMonth.rows[0])).toBe("down");
+    expect(changeTone(insurance)).toBe("down");
   });
 
   it("measures a change from a negative month (refund) against its size", () => {

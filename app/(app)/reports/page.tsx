@@ -149,8 +149,7 @@ async function ReportContent({ searchParams }: { searchParams: SearchParams }) {
   }
   return (
     <>
-      <h2 className="sr-only">{label}のレポート</h2>
-      <p className="hidden font-serif text-lg font-bold print:block">{label} 経費レポート</p>
+      <h2 className="sr-only font-serif text-lg font-bold print:not-sr-only">{label} 経費レポート</h2>
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1fr_1.4fr] print:grid-cols-[1fr_1.4fr]">
         <section className={PANEL}>
           <CardTitle note={label}>カテゴリ構成比</CardTitle>
