@@ -108,3 +108,96 @@ export async function expensesInMonth(month: string): Promise<{ count: number; t
     return { count: data.length, total: data.reduce((sum, row) => sum + row.amount_jpy, 0) };
   });
 }
+
+/** A valid 1×1 PNG, enough for the review screen to show an original. */
+const TINY_PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+  "base64",
+);
+
+export type SeedReceipt = {
+  date: string;
+  vendor: string;
+  amountJpy: number;
+  /** Confidence per form field; anything not "high" shows 要確認. */
+  confidence: Record<string, "high" | "medium" | "low">;
+  /** Explanation of a failed 検算, shown above the form. */
+  failedCheck?: string;
+};
+
+const ALL_HIGH = { date: "high", store_name: "high", total: "high", account_category: "high", tax_breakdown: "high", invoice_number: "high" } as const;
+export const confidenceWith = (overrides: Record<string, "high" | "medium" | "low">) => ({ ...ALL_HIGH, ...overrides });
+
+/**
+ * Creates one upload waiting for review, with an original image and one
+ * pending receipt per entry (in the order given), as if the AI had just read
+ * them. The upload's file name starts with `prefix`, so removeUploads cleans up.
+ */
+export async function seedPendingReceipts(prefix: string, receipts: SeedReceipt[]) {
+  return withTestAccount(async (supabase) => {
+    const { data: auth } = await supabase.auth.getUser();
+    const userId = auth.user?.id;
+    if (!userId) throw new Error("テスト用アカウントの ID を取得できませんでした。");
+    const category = await supabase.from("account_categories").select("id").eq("code", "supplies").single();
+    if (category.error) throw new Error(`勘定科目を読み込めませんでした: ${category.error.message}`);
+
+    const uploadId = randomUUID();
+    const storagePath = `${userId}/${uploadId}/original.png`;
+    const file = await supabase.storage.from("uploads").upload(storagePath, TINY_PNG, { contentType: "image/png" });
+    if (file.error) throw new Error(`原本を保存できませんでした: ${file.error.message}`);
+    const upload = await supabase.from("uploads").insert({
+      id: uploadId,
+      kind: "image",
+      file_name: `${prefix}receipt.png`,
+      storage_path: storagePath,
+      byte_size: TINY_PNG.byteLength,
+      status: "needs_review",
+      row_count: receipts.length,
+    });
+    if (upload.error) throw new Error(`アップロードを作成できませんでした: ${upload.error.message}`);
+
+    const expenseIds: string[] = [];
+    for (const [index, receipt] of receipts.entries()) {
+      const id = randomUUID();
+      const failed = receipt.failedCheck ? [{ name: "subtotal", ok: false, detail: receipt.failedCheck }] : [];
+      const expense = await supabase.from("expenses").insert({
+        id,
+        upload_id: uploadId,
+        date: receipt.date,
+        description: receipt.vendor,
+        vendor: receipt.vendor,
+        category_id: category.data.id,
+        amount_jpy: receipt.amountJpy,
+        source: "receipt",
+        status: "pending_review",
+        tax_type: "standard_10",
+        confidence: receipt.confidence,
+        receipt_data: { checks: failed, needs_attention: failed.length > 0, invoice_number_as_read: null, index_in_file: index },
+      });
+      if (expense.error) throw new Error(`確認待ちの経費を作成できませんでした: ${expense.error.message}`);
+      expenseIds.push(id);
+    }
+    return { uploadId, expenseIds };
+  });
+}
+
+/** One expense as stored, or null when it no longer exists. */
+export async function readExpense(id: string) {
+  return withTestAccount(async (supabase) => {
+    const { data, error } = await supabase
+      .from("expenses")
+      .select("status, date, vendor, amount_jpy, invoice_number")
+      .eq("id", id)
+      .maybeSingle();
+    if (error) throw new Error(`経費を読み込めませんでした: ${error.message}`);
+    return data;
+  });
+}
+
+export async function readUploadStatus(id: string): Promise<string | null> {
+  return withTestAccount(async (supabase) => {
+    const { data, error } = await supabase.from("uploads").select("status").eq("id", id).maybeSingle();
+    if (error) throw new Error(`アップロードを読み込めませんでした: ${error.message}`);
+    return data?.status ?? null;
+  });
+}
