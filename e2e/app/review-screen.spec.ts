@@ -3,6 +3,7 @@ import {
   STALE_AFTER_MS,
   E2E_FILE_PREFIX,
   confidenceWith,
+  countPendingReceipts,
   newRunPrefix,
   readExpense,
   readUploadStatus,
@@ -26,11 +27,18 @@ let firstId: string;
 let secondId: string;
 
 // The receipts are changed step by step (skip, fix, confirm, discard), so these run in order.
+// The review queue holds every waiting receipt of the account, and shows them in upload
+// time, file name, then the receipt's position in its file (index_in_file: FIRST is 0, SECOND is 1).
+// So only one run at a time can use an account: use a separate test account per worktree.
 test.describe.configure({ mode: "serial" });
 
 test.describe("読み取り結果の確認画面", () => {
   test.beforeAll(async () => {
     await removeUploads(E2E_FILE_PREFIX, STALE_AFTER_MS);
+    expect(
+      await countPendingReceipts(),
+      "テスト用アカウントに確認待ちのレシートが既にあります（別の実行が同じアカウントを使っているか、手動で試したデータがあります）",
+    ).toBe(0);
     const seeded = await seedPendingReceipts(prefix, [
       {
         date: DATE,
@@ -82,7 +90,13 @@ test.describe("読み取り結果の確認画面", () => {
     await expect(page.getByText(/登録番号は T と13桁/)).toBeVisible();
     // What was typed is kept, and nothing was saved.
     await expect(page.getByLabel("金額（税込）")).toHaveValue("-100");
-    expect(await readExpense(firstId)).toMatchObject({ status: "pending_review", amount_jpy: FIRST.amountJpy });
+    expect(await readExpense(firstId)).toEqual({
+      status: "pending_review",
+      date: DATE,
+      vendor: FIRST.vendor,
+      amount_jpy: FIRST.amountJpy,
+      invoice_number: null,
+    });
   });
 
   test("スキップは状態を変えずに次のレシートへ進む", async ({ page }) => {
@@ -91,6 +105,8 @@ test.describe("読み取り結果の確認画面", () => {
 
     await expect(page).toHaveURL(new RegExp(`expense=${secondId}`));
     await expect(page.getByLabel("店舗名")).toHaveValue(SECOND.vendor);
+    await expect(page.getByText(/残り 2 件（2 \/ 2）/)).toBeVisible();
+    expect(await readUploadStatus(uploadId)).toBe("needs_review");
     expect(await readExpense(firstId)).toMatchObject({ status: "pending_review" });
     expect(await readExpense(secondId)).toMatchObject({ status: "pending_review" });
   });
@@ -106,6 +122,8 @@ test.describe("読み取り結果の確認画面", () => {
     // The other receipt is next.
     await expect(page.getByLabel("店舗名")).toHaveValue(FIRST.vendor, SLOW);
     await expect(page.getByText(/残り 1 件/)).toBeVisible();
+    // One receipt is still waiting, so the upload is not complete yet.
+    expect(await readUploadStatus(uploadId)).toBe("needs_review");
     expect(await readExpense(secondId)).toMatchObject({
       status: "confirmed",
       vendor: fixedVendor,
@@ -115,6 +133,7 @@ test.describe("読み取り結果の確認画面", () => {
 
     await page.goto(`/expenses?month=2023-03&q=${encodeURIComponent(fixedVendor)}`);
     await expect(page.getByText(/1件 ・ 合計/)).toContainText("¥2,000");
+    await expect(page.getByRole("row").filter({ hasText: fixedVendor })).toContainText("3/10");
   });
 
   test("破棄すると経費が消え、全て片付くとアップロードが取込完了になる", async ({ page }) => {
@@ -128,6 +147,8 @@ test.describe("読み取り結果の確認画面", () => {
 
     await expect(page.getByText("確認待ちのレシートはありません")).toBeVisible(SLOW);
     expect(await readExpense(firstId)).toBeNull();
-    expect(await readUploadStatus(uploadId)).toBe("completed");
+    // Only the discarded receipt is gone; the confirmed one stays.
+    expect(await readExpense(secondId)).toMatchObject({ status: "confirmed" });
+    await expect.poll(() => readUploadStatus(uploadId)).toBe("completed");
   });
 });

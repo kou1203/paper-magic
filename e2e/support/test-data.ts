@@ -54,13 +54,19 @@ async function testAccountClient(): Promise<SupabaseClient> {
   throw new Error(`テスト用アカウントでログインできませんでした: ${lastError}`);
 }
 
-async function withTestAccount<T>(work: (supabase: SupabaseClient) => Promise<T>): Promise<T> {
-  const supabase = await testAccountClient();
-  try {
-    return await work(supabase);
-  } finally {
-    await supabase.auth.signOut({ scope: "local" });
-  }
+let sharedClient: Promise<SupabaseClient> | undefined;
+
+/**
+ * One signed-in client per test worker, reused by every helper: signing in for
+ * each call would run into the auth rate limit. (persistSession is off, so
+ * nothing outlives the process.)
+ */
+function withTestAccount<T>(work: (supabase: SupabaseClient) => Promise<T>): Promise<T> {
+  sharedClient ??= testAccountClient().catch((error: unknown) => {
+    sharedClient = undefined; // let the next call try again
+    throw error;
+  });
+  return sharedClient.then(work);
 }
 
 /**
@@ -143,8 +149,7 @@ export async function seedPendingReceipts(prefix: string, receipts: SeedReceipt[
 
     const uploadId = randomUUID();
     const storagePath = `${userId}/${uploadId}/original.png`;
-    const file = await supabase.storage.from("uploads").upload(storagePath, TINY_PNG, { contentType: "image/png" });
-    if (file.error) throw new Error(`原本を保存できませんでした: ${file.error.message}`);
+    // The record first: if saving the image then fails, removeUploads still finds the path.
     const upload = await supabase.from("uploads").insert({
       id: uploadId,
       kind: "image",
@@ -155,6 +160,8 @@ export async function seedPendingReceipts(prefix: string, receipts: SeedReceipt[
       row_count: receipts.length,
     });
     if (upload.error) throw new Error(`アップロードを作成できませんでした: ${upload.error.message}`);
+    const file = await supabase.storage.from("uploads").upload(storagePath, TINY_PNG, { contentType: "image/png" });
+    if (file.error) throw new Error(`原本を保存できませんでした: ${file.error.message}`);
 
     const expenseIds: string[] = [];
     for (const [index, receipt] of receipts.entries()) {
@@ -199,5 +206,18 @@ export async function readUploadStatus(id: string): Promise<string | null> {
     const { data, error } = await supabase.from("uploads").select("status").eq("id", id).maybeSingle();
     if (error) throw new Error(`アップロードを読み込めませんでした: ${error.message}`);
     return data?.status ?? null;
+  });
+}
+
+/** How many receipts of the test account are waiting for review, in all uploads (the review queue is account-wide). */
+export async function countPendingReceipts(): Promise<number> {
+  return withTestAccount(async (supabase) => {
+    const { count, error } = await supabase
+      .from("expenses")
+      .select("id", { count: "exact", head: true })
+      .eq("source", "receipt")
+      .eq("status", "pending_review");
+    if (error) throw new Error(`確認待ちを数えられませんでした: ${error.message}`);
+    return count ?? 0;
   });
 }
